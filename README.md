@@ -9,6 +9,12 @@ DocuMind AI is a multi-tenant, RAG-powered platform with **two independent works
 
 ---
 
+## Preview
+
+![DocuMind AI Document Workspace](./docs/assets/documind-workbench.jpg)
+
+---
+
 ## Architecture & Tech Stack
 
 | Layer | Technology |
