@@ -140,6 +140,8 @@ def read_page_range(
     end_page: int,
     allowed_document_ids: Optional[list[str]] = None,
 ) -> list[dict]:
+    safe_start = max(1, start_page)
+    safe_end = min(safe_start + 4, max(safe_start, end_page))
     if allowed_document_ids is not None:
         if document_id not in allowed_document_ids:
             return []

@@ -213,12 +213,25 @@ def run_research_agent(
             )
     else:
         # Force a final grounded synthesis if max tool rounds reached
-        final_completion = client.chat.completions.create(
-            model=settings.groq_chat_model,
-            temperature=0.2,
-            messages=messages,
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "Tool search limit reached. Do NOT call any more tools. "
+                    "Using only the evidence retrieved above, provide a final answer, "
+                    "or state clearly that the documents do not contain this information."
+                ),
+            }
         )
-        raw_answer = final_completion.choices[0].message.content or ""
+        try:
+            final_completion = client.chat.completions.create(
+                model=settings.groq_chat_model,
+                temperature=0.2,
+                messages=messages,
+            )
+            raw_answer = final_completion.choices[0].message.content or ""
+        except Exception:
+            return _insufficient_response(started, agent_steps)
 
     if not retrieved_chunks and not raw_answer.strip():
         return _insufficient_response(started, agent_steps)

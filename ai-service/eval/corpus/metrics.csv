@@ -1,0 +1,5 @@
+component,port,runtime,storage_backend
+frontend,5173,React 19 + Vite,Browser
+backend,4000,Node.js + Express,PostgreSQL + MinIO
+ai-service,8000,Python + FastAPI,pgvector
+worker,N/A,Python Persistent Worker,Cloudflare R2 / MinIO

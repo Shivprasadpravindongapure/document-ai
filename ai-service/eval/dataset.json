@@ -1,0 +1,124 @@
+[
+  {
+    "id": "q-01",
+    "category": "single_fact",
+    "question": "How many files can be uploaded simultaneously in a batch and what is the maximum file size?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "architecture.md", "page": 1, "must_contain": ["20 files", "100 MB"] }
+    ]
+  },
+  {
+    "id": "q-02",
+    "category": "single_fact",
+    "question": "Which embedding model and vector dimension does DocuMind use?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "architecture.md", "page": 1, "must_contain": ["BAAI/bge-base-en-v1.5", "768"] }
+    ]
+  },
+  {
+    "id": "q-03",
+    "category": "single_fact",
+    "question": "How are pgvector and full-text search results merged?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "architecture.md", "page": 1, "must_contain": ["Reciprocal Rank Fusion", "k=60"] }
+    ]
+  },
+  {
+    "id": "q-04",
+    "category": "single_fact",
+    "question": "How are REST API keys prefixed and stored for Agent Studio?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "benchmark.tex", "page": 1, "must_contain": ["dm_live_", "SHA-256"] }
+    ]
+  },
+  {
+    "id": "q-05",
+    "category": "single_fact",
+    "question": "Which database table stores isolated per-agent knowledge base mappings?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "benchmark.tex", "page": 1, "must_contain": ["agent_knowledge_sources"] }
+    ]
+  },
+  {
+    "id": "q-06",
+    "category": "single_fact",
+    "question": "How many times are failed ingestion jobs retried and what locking mechanism is used?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "security_policy.txt", "page": 1, "must_contain": ["3 times", "SKIP LOCKED"] }
+    ]
+  },
+  {
+    "id": "q-07",
+    "category": "single_fact",
+    "question": "At what DPI does Tesseract OCR run for scanned PDFs?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "security_policy.txt", "page": 1, "must_contain": ["200 DPI"] }
+    ]
+  },
+  {
+    "id": "q-08",
+    "category": "table_lookup",
+    "question": "Which port and runtime does the backend component use according to metrics.csv?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "metrics.csv", "page": 1, "must_contain": ["4000", "Express"] }
+    ]
+  },
+  {
+    "id": "q-09",
+    "category": "table_lookup",
+    "question": "Which port does the ai-service run on?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "metrics.csv", "page": 1, "must_contain": ["8000", "FastAPI"] }
+    ]
+  },
+  {
+    "id": "q-10",
+    "category": "cross_doc",
+    "question": "Who designed DocuMind AI and what header is used to authenticate Agent Studio REST API requests?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "architecture.md", "page": 1, "must_contain": ["Shivprasad"] },
+      { "documentName": "benchmark.tex", "page": 1, "must_contain": ["x-agent-api-key"] }
+    ]
+  },
+  {
+    "id": "q-11",
+    "category": "cross_doc",
+    "question": "What is the exact byte limit for uploads in security_policy.txt and how many formats are supported in architecture.md?",
+    "expect_no_answer": false,
+    "ground_truth": [
+      { "documentName": "security_policy.txt", "page": 1, "must_contain": ["104857600"] },
+      { "documentName": "architecture.md", "page": 1, "must_contain": ["25"] }
+    ]
+  },
+  {
+    "id": "q-12",
+    "category": "no_answer",
+    "question": "What is the monthly enterprise pricing tier in USD for DocuMind AI?",
+    "expect_no_answer": true,
+    "ground_truth": []
+  },
+  {
+    "id": "q-13",
+    "category": "no_answer",
+    "question": "Which Kubernetes Helm chart version is recommended for DocuMind deployment?",
+    "expect_no_answer": true,
+    "ground_truth": []
+  },
+  {
+    "id": "q-14",
+    "category": "no_answer",
+    "question": "What is the CEO's personal phone number in the uploaded documents?",
+    "expect_no_answer": true,
+    "ground_truth": []
+  }
+]

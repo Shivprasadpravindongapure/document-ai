@@ -1,0 +1,7 @@
+\section{Agent Studio and Deployment}
+The AI Agent Workspace allows users to create custom-branded chatbots with isolated knowledge bases stored in the \texttt{agent\_knowledge\_sources} table.
+Document Workspace files remain strictly private unless explicitly linked by the workspace owner.
+
+\section{Integration Channels}
+Agents can be deployed via a standalone public URL, an iframe embed view, a floating JavaScript widget, a WhatsApp webhook, or a REST API authenticated with an \texttt{x-agent-api-key} header.
+API keys are prefixed with \texttt{dm\_live\_} and stored as SHA-256 hashes in PostgreSQL.

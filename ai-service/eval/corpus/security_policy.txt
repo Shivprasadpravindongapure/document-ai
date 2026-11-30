@@ -1,0 +1,6 @@
+DocuMind Security & Ingestion Policy
+
+1. Passwords are hashed with bcryptjs (12 rounds).
+2. Uploaded files are verified via extension, size limit (104857600 bytes), and range-read magic bytes.
+3. Failed ingestion jobs are retried up to 3 times using PostgreSQL FOR UPDATE SKIP LOCKED leases.
+4. Scanned PDFs fall back to page-by-page Tesseract OCR at 200 DPI.
