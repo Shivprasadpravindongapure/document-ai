@@ -24,7 +24,7 @@ Rules:
 5. Do NOT invent sources, chunk IDs, page numbers, or facts.
 6. If the retrieved evidence is insufficient to answer the question, state clearly what is missing."""
 
-CHUNK_CITE_RE = re.compile(r"\[chunk:([0-9a-fA-F-]{36})\]")
+CHUNK_CITE_RE = re.compile(r"[\[【]chunk:([0-9a-fA-F-]{36})[\]】]")
 
 AGENT_TOOLS = [
     {

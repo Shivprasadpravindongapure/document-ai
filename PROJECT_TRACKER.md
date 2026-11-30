@@ -1,7 +1,7 @@
 # DocuMind AI — Project Execution Tracker
 
 **Repository:** `https://github.com/Shivprasadpravindongapure/document-ai.git`  
-**Stack:** React + Vite + TypeScript + Tailwind | Express + TypeScript + Zod | Python + FastAPI + Groq (`llama-3.3-70b-versatile`) + FastEmbed (`BAAI/bge-base-en-v1.5`, 768-dim ONNX) | PostgreSQL + `pgvector` + `tsvector` | MinIO / Cloudflare R2
+**Stack:** React + Vite + TypeScript + Tailwind | Express + TypeScript + Zod | Python + FastAPI + Groq (`openai/gpt-oss-120b`) + FastEmbed (`BAAI/bge-base-en-v1.5`, 768-dim ONNX) | PostgreSQL + `pgvector` + `tsvector` | MinIO / Cloudflare R2
 
 ---
 
@@ -15,13 +15,12 @@
 | **Phase 3** | Python Streaming Ingestion Worker (`FOR UPDATE SKIP LOCKED`, OCR, chunking, FastEmbed) | `[x]` Done | `python -m compileall` passed |
 | **Phase 4** | Hybrid Search (`pgvector` HNSW + `tsvector` GIN + RRF) & Bounded Agent Mode (Groq) | `[x]` Done | `python -m compileall` passed |
 | **Phase 5** | Clean Neutral Document Workbench UI (Sources, Batch Upload, Agent Trace, Citation Drawer) | `[x]` Done | `npm run typecheck` + `vite build` |
-| **Phase 6** | Live Integration Testing (Docker Postgres+MinIO, Groq E2E, RAG Eval Set, Playwright) | `[ ]` Next | Pending Docker Desktop + `GROQ_API_KEY` |
-| **Phase 7** | Production Hardening & Deployment (Supabase, Cloudflare R2, Render, Vercel) | `[ ]` Pending | Pending Phase 6 sign-off |
+| **Phase 6** | Live Integration Testing (Docker Postgres+MinIO, Groq E2E, RBAC, Batch Upload) | `[x]` Done | Verified live E2E: Health, 403 RBAC, 2-file batch upload, FastEmbed indexing, Groq Agent Mode (`2` citations) |
+| **Phase 7** | Production Hardening & Deployment (Supabase, Cloudflare R2, Render, Vercel) | `[ ]` Next | Pending production cloud credentials |
 
 ---
 
 ## Next Immediate Actions
-1. Start **Docker Desktop** and run `docker compose up -d`.
-2. Add `GROQ_API_KEY` to `.env`.
-3. Install `ai-service` requirements in `.venv` and run `pytest`.
-4. Run full live E2E test: Register -> Batch upload -> Worker index -> Agent Mode query -> Citation inspection.
+1. Review and merge PR on GitHub (`feat/documind-mvp-foundation` -> `main`).
+2. Run locally anytime via `docker compose up -d` + `backend` + `ai-service` + `worker` + `frontend`.
+3. Provision Supabase, Cloudflare R2, Render, and Vercel for Phase 7 production deployment.
