@@ -15,6 +15,10 @@ class ChatRequest(BaseModel):
     workspaceId: str
     question: str
     agentMode: bool = True
+    auditMode: bool = False
+    systemPrompt: Optional[str] = None
+    toneStyle: Optional[str] = None
+    documentIds: Optional[list[str]] = None
     history: Optional[list[dict]] = None
 
 
@@ -43,6 +47,10 @@ def internal_chat(
             question=body.question,
             agent_mode=body.agentMode,
             history=body.history,
+            custom_system_prompt=body.systemPrompt,
+            audit_mode=body.auditMode,
+            document_ids=body.documentIds,
+            tone_style=body.toneStyle,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Agent execution failed: {exc}")

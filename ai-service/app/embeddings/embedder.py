@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 from fastembed import TextEmbedding
 from app.config.settings import settings
@@ -13,14 +14,18 @@ def _get_model() -> TextEmbedding:
     if _model is None:
         with _lock:
             if _model is None:
-                _model = TextEmbedding(model_name=settings.embedding_model)
+                cpu_threads = max(2, (os.cpu_count() or 4) // 2)
+                _model = TextEmbedding(
+                    model_name=settings.embedding_model,
+                    threads=cpu_threads,
+                )
     return _model
 
 
-def embed_texts(texts: list[str], batch_size: int = 32) -> list[list[float]]:
+def embed_texts(texts: list[str], batch_size: int = 64) -> list[list[float]]:
     """
     Generate 768-dim embeddings locally via ONNX FastEmbed (BAAI/bge-base-en-v1.5).
-    No external embedding API key required and ~150MB RAM footprint.
+    Uses multi-threaded ONNX Runtime for fast throughput on large documents.
     """
     if not texts:
         return []

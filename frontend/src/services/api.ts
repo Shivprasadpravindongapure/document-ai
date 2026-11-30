@@ -1,4 +1,7 @@
 import type {
+  AgentAnalytics,
+  AgentConfig,
+  AgentKnowledgeDoc,
   AgentStep,
   ChatMessage,
   CitationSource,
@@ -70,10 +73,10 @@ export const api = {
     return apiFetch<{ workspaces: Workspace[] }>("/workspaces");
   },
 
-  createWorkspace(name: string) {
+  createWorkspace(name: string, workspaceType: "document" | "agent" = "document") {
     return apiFetch<{ workspace: Workspace }>("/workspaces", {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, workspaceType }),
     });
   },
 
@@ -83,7 +86,7 @@ export const api = {
     );
   },
 
-  async uploadBatch(workspaceId: string, files: File[]): Promise<void> {
+  async uploadBatch(workspaceId: string, files: File[]): Promise<string[]> {
     const meta = files.map((f) => ({
       filename: f.name,
       mimeType: f.type || "application/octet-stream",
@@ -115,13 +118,15 @@ export const api = {
       }),
     );
 
+    const documentIds = uploads.map((u) => u.documentId);
     await apiFetch("/documents/complete-upload", {
       method: "POST",
       body: JSON.stringify({
         workspaceId,
-        documentIds: uploads.map((u) => u.documentId),
+        documentIds,
       }),
     });
+    return documentIds;
   },
 
   retryDocument(documentId: string) {
@@ -154,6 +159,8 @@ export const api = {
     conversationId: string;
     question: string;
     agentMode: boolean;
+    auditMode?: boolean;
+    documentIds?: string[];
   }) {
     return apiFetch<{
       messageId: string;
@@ -164,5 +171,117 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  listAgents(workspaceId: string) {
+    return apiFetch<{ agents: AgentConfig[] }>(
+      `/agents?workspaceId=${encodeURIComponent(workspaceId)}`,
+    );
+  },
+
+  createAgent(payload: {
+    workspaceId: string;
+    name: string;
+    description: string;
+    systemPrompt: string;
+    welcomeMessage: string;
+    primaryColor: string;
+    alignment: "left" | "right";
+    avatarUrl?: string;
+    toneStyle?: string;
+    isPublic?: boolean;
+  }) {
+    return apiFetch<{ agent: AgentConfig }>("/agents", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateAgent(
+    id: string,
+    payload: Partial<{
+      name: string;
+      description: string;
+      systemPrompt: string;
+      welcomeMessage: string;
+      primaryColor: string;
+      alignment: "left" | "right";
+      avatarUrl: string;
+      toneStyle: string;
+      isPublic: boolean;
+    }>,
+  ) {
+    return apiFetch<{ agent: AgentConfig }>(`/agents/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteAgent(id: string) {
+    return apiFetch<void>(`/agents/${id}`, { method: "DELETE" });
+  },
+
+  listAgentKnowledge(agentId: string) {
+    return apiFetch<{ documents: AgentKnowledgeDoc[] }>(`/agents/${agentId}/knowledge`);
+  },
+
+  attachAgentKnowledge(agentId: string, documentIds: string[]) {
+    return apiFetch<{ attached: number }>(`/agents/${agentId}/knowledge/attach`, {
+      method: "POST",
+      body: JSON.stringify({ documentIds }),
+    });
+  },
+
+  linkDocumentToAgent(agentId: string, documentId: string) {
+    return apiFetch<{ linked: boolean; documentId: string }>(`/agents/${agentId}/knowledge/link`, {
+      method: "POST",
+      body: JSON.stringify({ documentId }),
+    });
+  },
+
+  unlinkAgentKnowledge(agentId: string, documentId: string) {
+    return apiFetch<void>(`/agents/${agentId}/knowledge/${documentId}`, {
+      method: "DELETE",
+    });
+  },
+
+  rotateAgentApiKey(agentId: string) {
+    return apiFetch<{ apiKey: string }>(`/agents/${agentId}/api-key`, {
+      method: "POST",
+    });
+  },
+
+  getAgentAnalytics(agentId: string) {
+    return apiFetch<{ analytics: AgentAnalytics }>(`/agents/${agentId}/analytics`);
+  },
+
+  getPublicAgent(id: string) {
+    return apiFetch<{
+      agent: {
+        id: string;
+        name: string;
+        description: string;
+        welcomeMessage: string;
+        primaryColor: string;
+        alignment: "left" | "right";
+        avatarUrl: string;
+      };
+    }>(`/public/agents/${id}`);
+  },
+
+  chatPublicAgent(
+    id: string,
+    question: string,
+    history: Array<{ role: "user" | "assistant"; content: string }>,
+    channel: "web" | "widget" | "iframe" = "web",
+    conversationId?: string,
+  ) {
+    return apiFetch<{ conversationId: string; answer: string; sources: CitationSource[] }>(
+      `/public/agents/${id}/chat`,
+      {
+        method: "POST",
+        body: JSON.stringify({ question, history, channel, conversationId }),
+      },
+    );
   },
 };

@@ -112,6 +112,15 @@ def _process_job(job: dict) -> None:
         if not pages:
             raise ValueError("No extractable text found in document")
 
+        # Record page_count early so UI shows total pages while embedding runs
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE documents SET page_count = %s, updated_at = NOW() WHERE id = %s",
+                    (len(pages), doc_id),
+                )
+            conn.commit()
+
         _update_progress(job_id, 60)
         chunks = chunk_pages(pages, target_tokens=800, overlap_tokens=120)
         if not chunks:
@@ -119,36 +128,39 @@ def _process_job(job: dict) -> None:
 
         # Embed in batches and update progress from 60 -> 90
         all_vectors: list[list[float]] = []
-        batch_size = 50
+        batch_size = 64
         for i in range(0, len(chunks), batch_size):
             batch_texts = [c.content for c in chunks[i : i + batch_size]]
             all_vectors.extend(embed_texts(batch_texts, batch_size=batch_size))
             pct = 60 + int((min(len(chunks), i + batch_size) / len(chunks)) * 30)
             _update_progress(job_id, pct)
 
-        # Idempotent transactional replace of chunks
+        # Idempotent transactional batch replace of chunks
         with pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM document_chunks WHERE document_id = %s", (doc_id,))
-                for chunk, vec in zip(chunks, all_vectors):
-                    cur.execute(
-                        """
-                        INSERT INTO document_chunks (
-                            document_id, workspace_id, chunk_index, page_number,
-                            section_title, content, embedding, metadata
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
-                        """,
-                        (
-                            doc_id,
-                            job["workspace_id"],
-                            chunk.chunk_index,
-                            chunk.page_number,
-                            chunk.section_title,
-                            chunk.content,
-                            vec,
-                            json.dumps({"token_count": chunk.token_count}),
-                        ),
+                rows_to_insert = [
+                    (
+                        doc_id,
+                        job["workspace_id"],
+                        chunk.chunk_index,
+                        chunk.page_number,
+                        chunk.section_title,
+                        chunk.content,
+                        vec,
+                        json.dumps({"token_count": chunk.token_count}),
                     )
+                    for chunk, vec in zip(chunks, all_vectors)
+                ]
+                cur.executemany(
+                    """
+                    INSERT INTO document_chunks (
+                        document_id, workspace_id, chunk_index, page_number,
+                        section_title, content, embedding, metadata
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    """,
+                    rows_to_insert,
+                )
 
                 cur.execute(
                     """

@@ -10,9 +10,17 @@ const MAX_SIZE_BYTES = 100 * 1024 * 1024;
 
 interface DocumentPanelProps {
   workspaceId: string;
+  selectedDocIds?: string[];
+  onToggleSelect?: (docId: string) => void;
+  onClearSelection?: () => void;
 }
 
-export function DocumentPanel({ workspaceId }: DocumentPanelProps) {
+export function DocumentPanel({
+  workspaceId,
+  selectedDocIds = [],
+  onToggleSelect,
+  onClearSelection,
+}: DocumentPanelProps) {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -97,7 +105,18 @@ export function DocumentPanel({ workspaceId }: DocumentPanelProps) {
           <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
             Sources
           </h2>
-          <span className="text-xs font-medium text-stone-600">{documents.length} indexed/queued</span>
+          <div className="flex items-center gap-2">
+            {onClearSelection && selectedDocIds.length > 0 && (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="text-[11px] font-medium text-stone-600 underline hover:text-stone-900"
+              >
+                Clear ({selectedDocIds.length})
+              </button>
+            )}
+            <span className="text-xs font-medium text-stone-600">{documents.length} files</span>
+          </div>
         </div>
 
         <label
@@ -148,7 +167,17 @@ export function DocumentPanel({ workspaceId }: DocumentPanelProps) {
             <div key={doc.id} className="px-4 py-3 transition hover:bg-stone-50">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-start gap-2.5">
-                  <FileText className="mt-0.5 h-4 w-4 shrink-0 text-stone-400" />
+                  {onToggleSelect && doc.status === "indexed" ? (
+                    <input
+                      type="checkbox"
+                      checked={selectedDocIds.includes(doc.id)}
+                      onChange={() => onToggleSelect(doc.id)}
+                      className="mt-1 h-3.5 w-3.5 rounded border-stone-300 text-stone-900 focus:ring-stone-900"
+                      title="Include this document in scoped search"
+                    />
+                  ) : (
+                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-stone-400" />
+                  )}
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium text-stone-900" title={doc.filename}>
                       {doc.filename}

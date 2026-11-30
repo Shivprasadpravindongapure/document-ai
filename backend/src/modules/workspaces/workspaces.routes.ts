@@ -17,12 +17,13 @@ workspacesRouter.post("/workspaces", async (req: Request, res: Response, next) =
         id: string;
         name: string;
         owner_id: string;
+        workspace_type: string;
         created_at: string;
       }>(
-        `INSERT INTO workspaces (name, owner_id)
-         VALUES ($1, $2)
-         RETURNING id, name, owner_id, created_at`,
-        [body.name, req.user!.id],
+        `INSERT INTO workspaces (name, owner_id, workspace_type)
+         VALUES ($1, $2, $3)
+         RETURNING id, name, owner_id, workspace_type, created_at`,
+        [body.name, req.user!.id, body.workspaceType],
       );
       const workspace = wsRes.rows[0];
 
@@ -54,7 +55,7 @@ workspacesRouter.get("/workspaces", async (req: Request, res: Response, next) =>
       role: string;
       created_at: string;
     }>(
-      `SELECT w.id, w.name, w.owner_id, wm.role, w.created_at
+      `SELECT w.id, w.name, w.owner_id, w.workspace_type, wm.role, w.created_at
        FROM workspaces w
        INNER JOIN workspace_members wm ON wm.workspace_id = w.id
        WHERE wm.user_id = $1

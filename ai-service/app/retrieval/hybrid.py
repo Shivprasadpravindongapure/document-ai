@@ -5,17 +5,30 @@ from app.db.pool import pool
 from app.embeddings.embedder import embed_query
 
 
-def list_workspace_documents(workspace_id: str) -> list[dict]:
+def list_workspace_documents(
+    workspace_id: str,
+    document_ids: Optional[list[str]] = None,
+) -> list[dict]:
+    if document_ids is not None and len(document_ids) == 0:
+        return []
+
+    if document_ids is not None:
+        where_clause = "id = ANY(%s::uuid[]) AND status = 'indexed'"
+        params: list = [document_ids]
+    else:
+        where_clause = "workspace_id = %s AND status = 'indexed'"
+        params = [workspace_id]
+
     with pool.connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT id, filename, file_extension, page_count, file_size, created_at
                 FROM documents
-                WHERE workspace_id = %s AND status = 'indexed'
+                WHERE {where_clause}
                 ORDER BY created_at DESC
                 """,
-                (workspace_id,),
+                params,
             )
             rows = cur.fetchall()
             return [
@@ -36,17 +49,20 @@ def search_hybrid(
     document_ids: Optional[list[str]] = None,
     top_k: int = 8,
 ) -> list[dict]:
+    if document_ids is not None and len(document_ids) == 0:
+        return []
+
     query_vec = embed_query(query)
-    doc_filter = "AND dc.document_id = ANY(%s::uuid[])" if document_ids else ""
+    if document_ids is not None:
+        scope_filter = "dc.document_id = ANY(%s::uuid[])"
+        scope_param: object = document_ids
+    else:
+        scope_filter = "dc.workspace_id = %s"
+        scope_param = workspace_id
 
     with pool.connection() as conn:
         with conn.cursor() as cur:
             # 1. Vector similarity top 20
-            vec_params: list = [query_vec, workspace_id]
-            if document_ids:
-                vec_params.append(document_ids)
-            vec_params.append(query_vec)
-
             cur.execute(
                 f"""
                 SELECT dc.id, dc.document_id, d.filename, dc.page_number,
@@ -54,22 +70,16 @@ def search_hybrid(
                        1 - (dc.embedding <=> %s::vector) AS vec_score
                 FROM document_chunks dc
                 INNER JOIN documents d ON d.id = dc.document_id
-                WHERE dc.workspace_id = %s
+                WHERE {scope_filter}
                   AND d.status = 'indexed'
-                  {doc_filter}
                 ORDER BY dc.embedding <=> %s::vector
                 LIMIT 20
                 """,
-                vec_params,
+                [query_vec, scope_param, query_vec],
             )
             vec_rows = cur.fetchall()
 
             # 2. Full-text keyword search top 20
-            fts_params: list = [query, workspace_id]
-            if document_ids:
-                fts_params.append(document_ids)
-            fts_params.append(query)
-
             cur.execute(
                 f"""
                 SELECT dc.id, dc.document_id, d.filename, dc.page_number,
@@ -77,14 +87,13 @@ def search_hybrid(
                        ts_rank_cd(dc.content_tsv, websearch_to_tsquery('english', %s)) AS fts_score
                 FROM document_chunks dc
                 INNER JOIN documents d ON d.id = dc.document_id
-                WHERE dc.workspace_id = %s
+                WHERE {scope_filter}
                   AND d.status = 'indexed'
                   AND dc.content_tsv @@ websearch_to_tsquery('english', %s)
-                  {doc_filter}
                 ORDER BY fts_score DESC
                 LIMIT 20
                 """,
-                [query, workspace_id, query] + ([document_ids] if document_ids else []),
+                [query, scope_param, query],
             )
             fts_rows = cur.fetchall()
 
@@ -129,26 +138,32 @@ def read_page_range(
     document_id: str,
     start_page: int,
     end_page: int,
+    allowed_document_ids: Optional[list[str]] = None,
 ) -> list[dict]:
-    safe_start = max(1, start_page)
-    safe_end = min(safe_start + 4, max(safe_start, end_page))
+    if allowed_document_ids is not None:
+        if document_id not in allowed_document_ids:
+            return []
+        scope_sql = "dc.document_id = %s"
+        scope_params: tuple = (document_id, safe_start, safe_end)
+    else:
+        scope_sql = "dc.workspace_id = %s AND dc.document_id = %s"
+        scope_params = (workspace_id, document_id, safe_start, safe_end)
 
     with pool.connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT dc.id, dc.document_id, d.filename, dc.page_number,
                        dc.section_title, dc.content
                 FROM document_chunks dc
                 INNER JOIN documents d ON d.id = dc.document_id
-                WHERE dc.workspace_id = %s
-                  AND dc.document_id = %s
+                WHERE {scope_sql}
                   AND d.status = 'indexed'
                   AND dc.page_number BETWEEN %s AND %s
                 ORDER BY dc.page_number ASC, dc.chunk_index ASC
                 LIMIT 12
                 """,
-                (workspace_id, document_id, safe_start, safe_end),
+                scope_params,
             )
             rows = cur.fetchall()
             return [
@@ -165,5 +180,15 @@ def read_page_range(
             ]
 
 
-def get_document_outline(workspace_id: str, document_id: str) -> list[dict]:
-    return read_page_range(workspace_id, document_id, 1, 3)
+def get_document_outline(
+    workspace_id: str,
+    document_id: str,
+    allowed_document_ids: Optional[list[str]] = None,
+) -> list[dict]:
+    return read_page_range(
+        workspace_id,
+        document_id,
+        1,
+        3,
+        allowed_document_ids=allowed_document_ids,
+    )

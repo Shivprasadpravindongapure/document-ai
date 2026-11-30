@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     database_url: str
     ai_service_token: str
     groq_api_key: str = ""
-    groq_chat_model: str = "llama-3.3-70b-versatile"
+    groq_chat_model: str = "openai/gpt-oss-120b"
     embedding_model: str = "BAAI/bge-base-en-v1.5"
     embedding_dimension: int = 768
 

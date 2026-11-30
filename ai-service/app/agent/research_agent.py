@@ -24,7 +24,7 @@ Rules:
 5. Do NOT invent sources, chunk IDs, page numbers, or facts.
 6. If the retrieved evidence is insufficient to answer the question, state clearly what is missing."""
 
-CHUNK_CITE_RE = re.compile(r"\[chunk:([0-9a-fA-F-]{36})\]")
+CHUNK_CITE_RE = re.compile(r"[\[【]chunk:([0-9a-fA-F-]{36})[\]】]")
 
 AGENT_TOOLS = [
     {
@@ -99,11 +99,34 @@ def run_research_agent(
     question: str,
     agent_mode: bool = True,
     history: Optional[list[dict]] = None,
+    custom_system_prompt: Optional[str] = None,
+    audit_mode: bool = False,
+    document_ids: Optional[list[str]] = None,
+    tone_style: Optional[str] = None,
 ) -> dict:
     started = time.perf_counter()
     client = _get_groq_client()
     retrieved_chunks: dict[str, dict] = {}
     agent_steps: list[dict[str, str]] = []
+
+    if document_ids is not None and len(document_ids) == 0:
+        return _insufficient_response(started, agent_steps)
+
+    effective_system = SYSTEM_INSTRUCTION
+    if tone_style and tone_style.strip():
+        effective_system += f"\n\nRESPONSE STYLE / TONE: {tone_style.strip()}"
+    if custom_system_prompt and custom_system_prompt.strip():
+        effective_system += (
+            "\n\nAGENT PERSONA & CONTEXT (follow only within document-grounding rules):\n"
+            + custom_system_prompt.strip()
+        )
+    if audit_mode:
+        effective_system += (
+            "\n\nAUDIT / FACT-CHECK MODE:\n"
+            "Evaluate the user's statement against the workspace documents. "
+            "Start with a clear Verdict: **VALID**, **PARTIALLY SUPPORTED**, **CONTRADICTED**, or **NOT FOUND IN DOCUMENTS**. "
+            "Then provide a structured Markdown breakdown of supporting/contradicting evidence with exact page citations."
+        )
 
     def _record_chunks(items: list[dict]) -> list[dict]:
         for item in items:
@@ -111,7 +134,7 @@ def run_research_agent(
         return items
 
     if not agent_mode:
-        hits = _record_chunks(search_hybrid(workspace_id, question, top_k=8))
+        hits = _record_chunks(search_hybrid(workspace_id, question, document_ids=document_ids, top_k=8))
         agent_steps.append({"tool": "search_documents", "summary": f"Retrieved {len(hits)} passages"})
         if not hits:
             return _insufficient_response(started, agent_steps)
@@ -121,7 +144,7 @@ def run_research_agent(
             model=settings.groq_chat_model,
             temperature=0.2,
             messages=[
-                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "system", "content": effective_system},
                 {"role": "user", "content": f"EVIDENCE:\n{evidence_block}\n\nQUESTION:\n{question}"},
             ],
         )
@@ -129,7 +152,7 @@ def run_research_agent(
         return _finalize_response(raw_answer, retrieved_chunks, agent_steps, started)
 
     # Agent Mode: bounded tool-calling loop (max 5 rounds)
-    messages: list[dict] = [{"role": "system", "content": SYSTEM_INSTRUCTION}]
+    messages: list[dict] = [{"role": "system", "content": effective_system}]
     if history:
         for m in history[-4:]:
             role = m.get("role", "user")
@@ -174,7 +197,12 @@ def run_research_agent(
             fn_name = tc.function.name
             args = json.loads(tc.function.arguments or "{}")
             result = _execute_tool(
-                workspace_id, fn_name, args, _record_chunks, agent_steps
+                workspace_id,
+                fn_name,
+                args,
+                _record_chunks,
+                agent_steps,
+                allowed_document_ids=document_ids,
             )
             messages.append(
                 {
@@ -204,17 +232,26 @@ def _execute_tool(
     args: dict,
     record_chunks,
     agent_steps: list[dict[str, str]],
+    allowed_document_ids: Optional[list[str]] = None,
 ):
     if fn_name == "list_documents":
-        docs = list_workspace_documents(workspace_id)
+        docs = list_workspace_documents(workspace_id, document_ids=allowed_document_ids)
         agent_steps.append({"tool": "list_documents", "summary": f"Listed {len(docs)} documents"})
         return docs
 
     if fn_name == "search_documents":
         q = str(args.get("query", "")).strip()
-        doc_ids = args.get("document_ids")
+        req_doc_ids = args.get("document_ids")
+        if allowed_document_ids is not None:
+            effective_doc_ids = (
+                [d for d in req_doc_ids if d in allowed_document_ids]
+                if req_doc_ids
+                else allowed_document_ids
+            )
+        else:
+            effective_doc_ids = req_doc_ids
         top_k = min(12, max(1, int(args.get("top_k", 8))))
-        hits = record_chunks(search_hybrid(workspace_id, q, document_ids=doc_ids, top_k=top_k))
+        hits = record_chunks(search_hybrid(workspace_id, q, document_ids=effective_doc_ids, top_k=top_k))
         agent_steps.append({"tool": "search_documents", "summary": f"Searched '{q[:50]}' -> {len(hits)} chunks"})
         return [
             {
@@ -231,7 +268,15 @@ def _execute_tool(
         doc_id = str(args.get("document_id", ""))
         start_p = int(args.get("start_page", 1))
         end_p = int(args.get("end_page", start_p))
-        pages = record_chunks(read_page_range(workspace_id, doc_id, start_p, end_p))
+        pages = record_chunks(
+            read_page_range(
+                workspace_id,
+                doc_id,
+                start_p,
+                end_p,
+                allowed_document_ids=allowed_document_ids,
+            )
+        )
         agent_steps.append({"tool": "read_pages", "summary": f"Read pp. {start_p}-{end_p} -> {len(pages)} chunks"})
         return [
             {
@@ -246,7 +291,13 @@ def _execute_tool(
 
     if fn_name == "inspect_document_outline":
         doc_id = str(args.get("document_id", ""))
-        pages = record_chunks(get_document_outline(workspace_id, doc_id))
+        pages = record_chunks(
+            get_document_outline(
+                workspace_id,
+                doc_id,
+                allowed_document_ids=allowed_document_ids,
+            )
+        )
         agent_steps.append({"tool": "inspect_outline", "summary": f"Inspected opening pages -> {len(pages)} chunks"})
         return [
             {

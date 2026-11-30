@@ -1,0 +1,131 @@
+# DocuMind AI — Dual-Workspace Document Intelligence & Agent Platform
+
+**Developed by Shivprasad**
+
+DocuMind AI is a multi-tenant, RAG-powered platform with **two independent workspaces** sharing a single extraction, vector-indexing, and LLM orchestration engine:
+
+1. **Document Workspace (Private Research & Audit):** Upload personal or team documents (up to **20 files per batch**, **100 MB per file**, **25 formats**), run hybrid semantic + full-text search, ask questions in **Research Agent Mode**, verify claims in **Audit / Fact-Check Mode** (`VALID` / `PARTIALLY SUPPORTED` / `CONTRADICTED` / `NOT FOUND`), and inspect page-level citations.
+2. **AI Agent Workspace (Agent Studio & Deploy):** Create multiple custom-branded AI assistants with isolated knowledge bases, optional explicit opt-in linking from Document Workspace, custom colors/alignment/tone, and deploy via **Public URL** (`/agent/:id`), **`<iframe>` Embed** (`/embed/:id`), **Floating JS Widget** (`widget.js`), **REST API** (`x-agent-api-key`), or **WhatsApp Webhook**.
+
+---
+
+## Architecture & Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Frontend** | React 19, Vite, TypeScript, Tailwind CSS, `react-markdown` + `remark-gfm` |
+| **Public API & Auth** | Node.js, Express, TypeScript, Zod, JWT, `bcryptjs`, AWS S3 SDK |
+| **AI Service & Worker** | Python 3.13, FastAPI, Uvicorn, Groq (`openai/gpt-oss-120b`), `fastembed` (`BAAI/bge-base-en-v1.5`, 768-dim ONNX) |
+| **Database & Search** | PostgreSQL 16 + `pgvector` (HNSW cosine) + `tsvector` (GIN) + Reciprocal Rank Fusion (RRF) |
+| **Object Storage** | MinIO (local S3) / Cloudflare R2 (production) |
+
+```text
+Browser (React) ──▶ Express API (:4000) ──▶ PostgreSQL + pgvector (:5432)
+     │                    │                        ▲
+     ▼ (presigned PUT)    ▼ (internal token)       │ (batch chunks + vectors)
+MinIO / R2 (:9000) ◀── Python Worker ───────▶ FastAPI AI Service (:8000) ──▶ Groq LLM
+```
+
+---
+
+## Supported Document Formats (25 Formats)
+
+- **Documents & Markup:** `.pdf` (PyMuPDF + Tesseract OCR fallback), `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.mdx`, `.tex`, `.bib`, `.rst`, `.adoc`
+- **Presentations & Spreadsheets:** `.pptx`, `.xlsx`, `.csv`, `.tsv`
+- **Web & E-books:** `.html`, `.htm`, `.xml`, `.epub`
+- **Structured Data & Logs:** `.json`, `.jsonl`, `.yaml`, `.yml`, `.toml`, `.log`
+
+---
+
+## Repository Structure
+
+```text
+├── database/migrations/   # SQL schema migrations (001, 002, 003)
+├── backend/               # Express + TypeScript API, RBAC, S3 presigned uploads, Agent Studio & public routes
+├── ai-service/            # FastAPI RAG service, Groq Agent Mode, FastEmbed, streaming ingestion worker
+├── frontend/              # React + Vite Landing Page, Auth, Workspace Hub, Document & Agent Workspaces
+├── docker-compose.yml     # Local PostgreSQL (pgvector) + MinIO
+├── .env.example           # Environment template (no secrets)
+└── PROJECT_TRACKER.md     # Phase-by-phase implementation tracker
+```
+
+---
+
+## Local Development Setup
+
+### Prerequisites
+- Docker Desktop
+- Node.js 20+
+- Python 3.11+
+- A **Groq API Key** (`GROQ_API_KEY`)
+
+### 1. Configure Environment
+```bash
+cp .env.example .env
+# Add your GROQ_API_KEY in .env
+```
+
+### 2. Start Infrastructure (PostgreSQL + pgvector + MinIO)
+```bash
+docker compose up -d
+```
+Migrations in `database/migrations/` initialize automatically on first boot. To apply new migrations manually:
+```powershell
+Get-Content database/migrations/003_agent_kb_and_analytics.sql | docker compose exec -T postgres psql -U documind -d documind
+```
+
+### 3. Start Services (4 Terminals)
+
+**Terminal 1 — Python AI Service (`:8000`):**
+```powershell
+cd ai-service
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
+```
+
+**Terminal 2 — Python Ingestion Worker:**
+```powershell
+cd ai-service
+.\.venv\Scripts\python.exe -m worker.main
+```
+
+**Terminal 3 — Express Backend (`:4000`):**
+```powershell
+cd backend
+npm install
+npm run dev
+```
+
+**Terminal 4 — React Frontend (`:5173`):**
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`.
+
+---
+
+## Running Tests
+
+```powershell
+# Backend build + unit tests
+cd backend && npm run build && npm test
+
+# Python AI service tests
+cd ai-service && .\.venv\Scripts\pytest.exe
+
+# Frontend typecheck + production build
+cd frontend && npm run typecheck && npm run build
+```
+
+---
+
+## Security & Tenant Isolation
+- Passwords hashed with `bcryptjs`; JWT access tokens required for all private routes.
+- Every Document Workspace query enforces `workspace_members` RBAC.
+- Document Workspace files are **never** exposed to public agents unless explicitly granted via `agent_knowledge_sources`.
+- External REST API keys (`dm_live_...`) are stored as SHA-256 hashes.
+- Uploaded files are validated via extension, size (`<= 100 MB`), and range-read magic bytes.
