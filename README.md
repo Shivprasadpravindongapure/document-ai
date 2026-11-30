@@ -125,7 +125,20 @@ cd ai-service && .\.venv\Scripts\pytest.exe
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build
+
+# Playwright E2E browser suite (requires local stack running)
+cd frontend && npm run test:e2e
+
+# RAG Evaluation Suite (requires Postgres + GROQ_API_KEY)
+cd ai-service && python -m eval.run_eval
 ```
+
+### Measured RAG Evaluation Baseline (`ai-service/eval/dataset.json`, 14 queries)
+- **Recall@5 / Recall@8:** `0.818`
+- **Mean Reciprocal Rank (MRR):** `0.758`
+- **Citation Correctness:** `1.000` (100% on answerable queries)
+- **No-Answer Accuracy:** `0.333` (keyword refusal heuristic)
+- **Playwright E2E:** `1 passed` (`register → upload → wait → ask → inspect citation → create/link agent → public/embed → user B isolation`)
 
 ---
 

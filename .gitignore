@@ -26,6 +26,7 @@ coverage/
 .pytest_cache/
 playwright-report/
 test-results/
+ai-service/eval/last_report.json
 
 # Logs & temp
 *.log
