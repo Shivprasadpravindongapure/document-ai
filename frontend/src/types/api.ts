@@ -11,6 +11,14 @@ export interface Workspace {
   role: string;
 }
 
+export interface WorkspaceMember {
+  user_id: string;
+  name: string;
+  email: string;
+  role: "owner" | "admin" | "member" | "viewer";
+  joined_at: string;
+}
+
 export interface DocumentItem {
   id: string;
   workspace_id: string;

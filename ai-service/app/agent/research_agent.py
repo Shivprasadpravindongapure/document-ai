@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Optional
+from typing import Iterator, Optional
 
 from groq import Groq
 from app.config.settings import settings
@@ -404,3 +404,181 @@ def _finalize_response(
             "latencyMs": int((time.perf_counter() - started) * 1000),
         },
     }
+
+
+def _sse_event(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def stream_research_agent(
+    workspace_id: str,
+    question: str,
+    agent_mode: bool = True,
+    history: Optional[list[dict]] = None,
+    custom_system_prompt: Optional[str] = None,
+    audit_mode: bool = False,
+    document_ids: Optional[list[str]] = None,
+    tone_style: Optional[str] = None,
+) -> Iterator[str]:
+    started = time.perf_counter()
+    client = _get_groq_client()
+    retrieved_chunks: dict[str, dict] = {}
+    agent_steps: list[dict[str, str]] = []
+
+    if document_ids is not None and len(document_ids) == 0:
+        yield _sse_event("done", _insufficient_response(started, agent_steps))
+        return
+
+    effective_system = SYSTEM_INSTRUCTION
+    if tone_style and tone_style.strip():
+        effective_system += f"\n\nRESPONSE STYLE / TONE: {tone_style.strip()}"
+    if custom_system_prompt and custom_system_prompt.strip():
+        effective_system += (
+            "\n\nAGENT PERSONA & CONTEXT (follow only within document-grounding rules):\n"
+            + custom_system_prompt.strip()
+        )
+    if audit_mode:
+        effective_system += (
+            "\n\nAUDIT / FACT-CHECK MODE:\n"
+            "Evaluate the user's statement against the workspace documents. "
+            "Start with a clear Verdict: **VALID**, **PARTIALLY SUPPORTED**, **CONTRADICTED**, or **NOT FOUND IN DOCUMENTS**. "
+            "Then provide a structured Markdown breakdown of supporting/contradicting evidence with exact page citations."
+        )
+
+    def _record_chunks(items: list[dict]) -> list[dict]:
+        for item in items:
+            retrieved_chunks[item["chunkId"]] = item
+        return items
+
+    if not agent_mode:
+        hits = _record_chunks(search_hybrid(workspace_id, question, document_ids=document_ids, top_k=8))
+        step = {"tool": "search_documents", "summary": f"Retrieved {len(hits)} passages"}
+        agent_steps.append(step)
+        yield _sse_event("step", step)
+
+        if not hits:
+            yield _sse_event("done", _insufficient_response(started, agent_steps))
+            return
+
+        evidence_block = _format_evidence(hits)
+        stream = client.chat.completions.create(
+            model=settings.groq_chat_model,
+            temperature=0.2,
+            stream=True,
+            messages=[
+                {"role": "system", "content": effective_system},
+                {"role": "user", "content": f"EVIDENCE:\n{evidence_block}\n\nQUESTION:\n{question}"},
+            ],
+        )
+        chunks_buf: list[str] = []
+        for part in stream:
+            delta = part.choices[0].delta.content if part.choices else None
+            if delta:
+                chunks_buf.append(delta)
+                yield _sse_event("token", {"token": delta})
+        yield _sse_event(
+            "done",
+            _finalize_response("".join(chunks_buf), retrieved_chunks, agent_steps, started),
+        )
+        return
+
+    # Agent Mode: stream tool steps live, then stream final synthesis
+    messages: list[dict] = [{"role": "system", "content": effective_system}]
+    if history:
+        for m in history[-4:]:
+            role = m.get("role", "user")
+            if role in ("user", "assistant"):
+                messages.append({"role": role, "content": m.get("content", "")})
+    messages.append({"role": "user", "content": question})
+
+    for _ in range(5):
+        completion = client.chat.completions.create(
+            model=settings.groq_chat_model,
+            temperature=0.2,
+            messages=messages,
+            tools=AGENT_TOOLS,
+            tool_choice="auto",
+        )
+        msg = completion.choices[0].message
+
+        if not msg.tool_calls:
+            raw_answer = msg.content or ""
+            if not retrieved_chunks and not raw_answer.strip():
+                yield _sse_event("done", _insufficient_response(started, agent_steps))
+                return
+            final = _finalize_response(raw_answer, retrieved_chunks, agent_steps, started)
+            for piece in re.findall(r"\S+\s*", final["answer"]):
+                yield _sse_event("token", {"token": piece})
+            yield _sse_event("done", final)
+            return
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": msg.content or "",
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        },
+                    }
+                    for tc in msg.tool_calls
+                ],
+            }
+        )
+
+        for tc in msg.tool_calls:
+            fn_name = tc.function.name
+            args = json.loads(tc.function.arguments or "{}")
+            prev_len = len(agent_steps)
+            result = _execute_tool(
+                workspace_id,
+                fn_name,
+                args,
+                _record_chunks,
+                agent_steps,
+                allowed_document_ids=document_ids,
+            )
+            for new_step in agent_steps[prev_len:]:
+                yield _sse_event("step", new_step)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": json.dumps(result, ensure_ascii=False),
+                }
+            )
+
+    # Max tool rounds reached -> stream final synthesis
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                "Tool search limit reached. Do NOT call any more tools. "
+                "Using only the evidence retrieved above, provide a final answer, "
+                "or state clearly that the documents do not contain this information."
+            ),
+        }
+    )
+    try:
+        stream = client.chat.completions.create(
+            model=settings.groq_chat_model,
+            temperature=0.2,
+            stream=True,
+            messages=messages,
+        )
+        buf: list[str] = []
+        for part in stream:
+            delta = part.choices[0].delta.content if part.choices else None
+            if delta:
+                buf.append(delta)
+                yield _sse_event("token", {"token": delta})
+        yield _sse_event(
+            "done",
+            _finalize_response("".join(buf), retrieved_chunks, agent_steps, started),
+        )
+    except Exception:
+        yield _sse_event("done", _insufficient_response(started, agent_steps))

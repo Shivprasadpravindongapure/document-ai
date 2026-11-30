@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     groq_chat_model: str = "openai/gpt-oss-120b"
     embedding_model: str = "BAAI/bge-base-en-v1.5"
     embedding_dimension: int = 768
+    reranker_enabled: bool = True
+    cohere_api_key: str = ""
 
     r2_access_key_id: str
     r2_secret_access_key: str

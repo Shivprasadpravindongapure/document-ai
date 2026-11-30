@@ -10,6 +10,7 @@ const MAX_SIZE_BYTES = 100 * 1024 * 1024;
 
 interface DocumentPanelProps {
   workspaceId: string;
+  canEdit?: boolean;
   selectedDocIds?: string[];
   onToggleSelect?: (docId: string) => void;
   onClearSelection?: () => void;
@@ -17,6 +18,7 @@ interface DocumentPanelProps {
 
 export function DocumentPanel({
   workspaceId,
+  canEdit = true,
   selectedDocIds = [],
   onToggleSelect,
   onClearSelection,
@@ -119,36 +121,38 @@ export function DocumentPanel({
           </div>
         </div>
 
-        <label
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragActive(true);
-          }}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={handleDrop}
-          className={`mt-3 flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed p-4 text-center transition ${
-            dragActive
-              ? "border-stone-900 bg-stone-100"
-              : "border-stone-300 bg-stone-50 hover:border-stone-400"
-          }`}
-        >
-          <Upload className="h-4 w-4 text-stone-600" />
-          <span className="mt-1.5 text-xs font-medium text-stone-800">
-            {uploading ? "Uploading batch to storage..." : "Drop files or click to upload"}
-          </span>
-          <span className="mt-0.5 text-[11px] text-stone-500">
-            Up to 20 files at once • 100 MB max/file • 25 formats
-          </span>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept={ACCEPTED_EXTENSIONS}
-            disabled={uploading}
-            onChange={(e) => processFiles(Array.from(e.target.files ?? []))}
-            className="hidden"
-          />
-        </label>
+        {canEdit && (
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={handleDrop}
+            className={`mt-3 flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed p-4 text-center transition ${
+              dragActive
+                ? "border-stone-900 bg-stone-100"
+                : "border-stone-300 bg-stone-50 hover:border-stone-400"
+            }`}
+          >
+            <Upload className="h-4 w-4 text-stone-600" />
+            <span className="mt-1.5 text-xs font-medium text-stone-800">
+              {uploading ? "Uploading batch to storage..." : "Drop files or click to upload"}
+            </span>
+            <span className="mt-0.5 text-[11px] text-stone-500">
+              Up to 20 files at once • 100 MB max/file • 25 formats
+            </span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={ACCEPTED_EXTENSIONS}
+              disabled={uploading}
+              onChange={(e) => processFiles(Array.from(e.target.files ?? []))}
+              className="hidden"
+            />
+          </label>
+        )}
 
         {error && (
           <div className="mt-2.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">

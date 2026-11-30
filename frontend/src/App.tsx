@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, FileSearch, Home, LogOut } from "lucide-react";
+import { Bot, FileSearch, Home, LogOut, Users } from "lucide-react";
 import { AgentStudioPanel } from "./features/agents/AgentStudioPanel";
 import { PublicAgentPage } from "./features/agents/PublicAgentPage";
 import { AuthPage } from "./features/auth/AuthPage";
@@ -7,6 +7,7 @@ import { ChatPanel } from "./features/chat/ChatPanel";
 import { DocumentPanel } from "./features/documents/DocumentPanel";
 import { HomeHub } from "./features/home/HomeHub";
 import { LandingPage } from "./features/landing/LandingPage";
+import { WorkspaceMembersModal } from "./features/workspaces/WorkspaceMembersModal";
 import { api, getAuthToken, setAuthToken } from "./services/api";
 import type { User, Workspace } from "./types/api";
 
@@ -27,6 +28,7 @@ export function App() {
   const [activeMode, setActiveMode] = useState<"home" | "document" | "agent">("home");
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [showMembersModal, setShowMembersModal] = useState(false);
   const [loading, setLoading] = useState(Boolean(getAuthToken()));
 
   useEffect(() => {
@@ -141,20 +143,29 @@ export function App() {
           </div>
 
           {activeMode !== "home" && modeWorkspaces.length > 0 && (
-            <select
-              value={activeWorkspaceId ?? ""}
-              onChange={(e) => {
-                setActiveWorkspaceId(e.target.value);
-                setSelectedDocIds([]);
-              }}
-              className="rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-800 focus:border-stone-900 focus:outline-none"
-            >
-              {modeWorkspaces.map((ws) => (
-                <option key={ws.id} value={ws.id}>
-                  {ws.name}
-                </option>
-              ))}
-            </select>
+            <>
+              <select
+                value={activeWorkspaceId ?? ""}
+                onChange={(e) => {
+                  setActiveWorkspaceId(e.target.value);
+                  setSelectedDocIds([]);
+                }}
+                className="rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-800 focus:border-stone-900 focus:outline-none"
+              >
+                {modeWorkspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => setShowMembersModal(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                title="Invite collaborators & manage roles"
+              >
+                <Users className="h-3.5 w-3.5" /> Members
+              </button>
+            </>
           )}
         </div>
 
@@ -182,6 +193,9 @@ export function App() {
             <section className="col-span-4 overflow-hidden lg:col-span-3">
               <DocumentPanel
                 workspaceId={activeWorkspaceId}
+                canEdit={
+                  (workspaces.find((w) => w.id === activeWorkspaceId)?.role ?? "member") !== "viewer"
+                }
                 selectedDocIds={selectedDocIds}
                 onToggleSelect={(id) =>
                   setSelectedDocIds((prev) =>
@@ -203,6 +217,15 @@ export function App() {
         <div className="flex flex-1 items-center justify-center text-xs text-stone-500">
           Initializing workspace...
         </div>
+      )}
+
+      {showMembersModal && activeWorkspaceId && (
+        <WorkspaceMembersModal
+          workspaceId={activeWorkspaceId}
+          workspaceName={workspaces.find((w) => w.id === activeWorkspaceId)?.name ?? "Workspace"}
+          myRole={workspaces.find((w) => w.id === activeWorkspaceId)?.role ?? "member"}
+          onClose={() => setShowMembersModal(false)}
+        />
       )}
     </div>
   );
