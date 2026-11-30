@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Build outputs
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Testing & coverage
+coverage/
+.pytest_cache/
+playwright-report/
+test-results/
+
+# Logs & temp
+*.log
+npm-debug.log*
+tmp/
+temp/
+.DS_Store
+Thumbs.db
