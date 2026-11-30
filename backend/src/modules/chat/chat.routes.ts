@@ -43,6 +43,16 @@ chatRouter.post("/chat", async (req: Request, res: Response, next) => {
       throw new AppError(404, "CONVERSATION_NOT_FOUND", "Conversation not found in this workspace");
     }
 
+    if (body.documentIds && body.documentIds.length > 0) {
+      const docCheck = await query<{ id: string }>(
+        `SELECT id FROM documents WHERE workspace_id = $1 AND id = ANY($2::uuid[])`,
+        [body.workspaceId, body.documentIds],
+      );
+      if (docCheck.rows.length !== body.documentIds.length) {
+        throw new AppError(403, "DOCUMENT_FORBIDDEN", "One or more selected documents are not in this workspace");
+      }
+    }
+
     const historyRes = await query<{ role: string; content: string }>(
       `SELECT role, content
        FROM messages
@@ -63,6 +73,8 @@ chatRouter.post("/chat", async (req: Request, res: Response, next) => {
         workspaceId: body.workspaceId,
         question: body.question,
         agentMode: body.agentMode,
+        auditMode: body.auditMode,
+        documentIds: body.documentIds,
         history: recentHistory,
       }),
     });

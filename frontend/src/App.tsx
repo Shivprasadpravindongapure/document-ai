@@ -1,15 +1,32 @@
 import { useEffect, useState } from "react";
-import { FileSearch, LogOut } from "lucide-react";
+import { Bot, FileSearch, Home, LogOut } from "lucide-react";
+import { AgentStudioPanel } from "./features/agents/AgentStudioPanel";
+import { PublicAgentPage } from "./features/agents/PublicAgentPage";
 import { AuthPage } from "./features/auth/AuthPage";
 import { ChatPanel } from "./features/chat/ChatPanel";
 import { DocumentPanel } from "./features/documents/DocumentPanel";
+import { HomeHub } from "./features/home/HomeHub";
+import { LandingPage } from "./features/landing/LandingPage";
 import { api, getAuthToken, setAuthToken } from "./services/api";
 import type { User, Workspace } from "./types/api";
 
 export function App() {
+  // Public standalone & iframe routes
+  const agentMatch = window.location.pathname.match(/^\/agent\/([0-9a-fA-F-]{36})$/);
+  if (agentMatch) {
+    return <PublicAgentPage agentId={agentMatch[1]} />;
+  }
+  const embedMatch = window.location.pathname.match(/^\/embed\/([0-9a-fA-F-]{36})$/);
+  if (embedMatch) {
+    return <PublicAgentPage agentId={embedMatch[1]} embed />;
+  }
+
   const [user, setUser] = useState<User | null>(null);
+  const [authView, setAuthView] = useState<"landing" | "login" | "register">("landing");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [activeMode, setActiveMode] = useState<"home" | "document" | "agent">("home");
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(Boolean(getAuthToken()));
 
   useEffect(() => {
@@ -25,17 +42,30 @@ export function App() {
     if (!user) return;
     api.listWorkspaces().then((res) => {
       setWorkspaces(res.workspaces);
-      if (res.workspaces.length > 0) {
-        setActiveWorkspaceId(res.workspaces[0].id);
-      }
     });
   }, [user]);
+
+  async function switchMode(mode: "document" | "agent") {
+    setActiveMode(mode);
+    setSelectedDocIds([]);
+    const matching = workspaces.find((w) => w.workspace_type === mode);
+    if (matching) {
+      setActiveWorkspaceId(matching.id);
+      return;
+    }
+    const label = mode === "agent" ? "Agent Studio" : "Document Research";
+    const created = await api.createWorkspace(label, mode);
+    setWorkspaces((prev) => [...prev, created.workspace]);
+    setActiveWorkspaceId(created.workspace.id);
+  }
 
   function handleLogout() {
     setAuthToken(null);
     setUser(null);
     setWorkspaces([]);
     setActiveWorkspaceId(null);
+    setActiveMode("home");
+    setAuthView("landing");
   }
 
   if (loading) {
@@ -47,29 +77,79 @@ export function App() {
   }
 
   if (!user) {
-    return <AuthPage onSuccess={(u) => setUser(u)} />;
+    if (authView === "landing") {
+      return (
+        <LandingPage
+          onSignIn={() => setAuthView("login")}
+          onSignUp={() => setAuthView("register")}
+        />
+      );
+    }
+    return (
+      <AuthPage
+        initialMode={authView}
+        onBack={() => setAuthView("landing")}
+        onSuccess={(u) => setUser(u)}
+      />
+    );
   }
+
+  const documentWorkspaces = workspaces.filter((w) => w.workspace_type === "document");
+  const modeWorkspaces = workspaces.filter((w) =>
+    activeMode === "home" ? true : w.workspace_type === activeMode,
+  );
 
   return (
     <div className="flex h-screen flex-col bg-stone-50 text-stone-900">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-stone-200 bg-white px-5">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
+          <button
+            onClick={() => setActiveMode("home")}
+            className="flex items-center gap-2 text-left"
+          >
             <div className="flex h-6 w-6 items-center justify-center rounded bg-stone-900 text-white">
               <FileSearch className="h-3.5 w-3.5" />
             </div>
-            <span className="text-sm font-semibold tracking-tight text-stone-900">DocuMind</span>
+            <span className="text-sm font-semibold tracking-tight text-stone-900">DocuMind AI</span>
+          </button>
+
+          <div className="ml-2 flex rounded-md border border-stone-200 bg-stone-100 p-0.5 text-xs">
+            <button
+              onClick={() => setActiveMode("home")}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition ${
+                activeMode === "home" ? "bg-white text-stone-900 shadow-sm" : "text-stone-500"
+              }`}
+            >
+              <Home className="h-3 w-3" /> Hub
+            </button>
+            <button
+              onClick={() => switchMode("document")}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition ${
+                activeMode === "document" ? "bg-white text-stone-900 shadow-sm" : "text-stone-500"
+              }`}
+            >
+              <FileSearch className="h-3 w-3" /> Document Workspace
+            </button>
+            <button
+              onClick={() => switchMode("agent")}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition ${
+                activeMode === "agent" ? "bg-white text-stone-900 shadow-sm" : "text-stone-500"
+              }`}
+            >
+              <Bot className="h-3 w-3" /> Agent Workspace
+            </button>
           </div>
 
-          <span className="text-stone-300">/</span>
-
-          {workspaces.length > 0 && (
+          {activeMode !== "home" && modeWorkspaces.length > 0 && (
             <select
               value={activeWorkspaceId ?? ""}
-              onChange={(e) => setActiveWorkspaceId(e.target.value)}
+              onChange={(e) => {
+                setActiveWorkspaceId(e.target.value);
+                setSelectedDocIds([]);
+              }}
               className="rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-800 focus:border-stone-900 focus:outline-none"
             >
-              {workspaces.map((ws) => (
+              {modeWorkspaces.map((ws) => (
                 <option key={ws.id} value={ws.id}>
                   {ws.name}
                 </option>
@@ -89,15 +169,36 @@ export function App() {
         </div>
       </header>
 
-      {activeWorkspaceId ? (
-        <main className="grid flex-1 grid-cols-12 overflow-hidden">
-          <section className="col-span-4 overflow-hidden lg:col-span-3">
-            <DocumentPanel workspaceId={activeWorkspaceId} />
-          </section>
-          <section className="col-span-8 overflow-hidden lg:col-span-9">
-            <ChatPanel workspaceId={activeWorkspaceId} />
-          </section>
-        </main>
+      {activeMode === "home" ? (
+        <HomeHub userName={user.name} onSelectMode={switchMode} />
+      ) : activeWorkspaceId ? (
+        activeMode === "agent" ? (
+          <AgentStudioPanel
+            workspaceId={activeWorkspaceId}
+            documentWorkspaces={documentWorkspaces}
+          />
+        ) : (
+          <main className="grid flex-1 grid-cols-12 overflow-hidden">
+            <section className="col-span-4 overflow-hidden lg:col-span-3">
+              <DocumentPanel
+                workspaceId={activeWorkspaceId}
+                selectedDocIds={selectedDocIds}
+                onToggleSelect={(id) =>
+                  setSelectedDocIds((prev) =>
+                    prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id],
+                  )
+                }
+                onClearSelection={() => setSelectedDocIds([])}
+              />
+            </section>
+            <section className="col-span-8 overflow-hidden lg:col-span-9">
+              <ChatPanel
+                workspaceId={activeWorkspaceId}
+                selectedDocumentIds={selectedDocIds}
+              />
+            </section>
+          </main>
+        )
       ) : (
         <div className="flex flex-1 items-center justify-center text-xs text-stone-500">
           Initializing workspace...

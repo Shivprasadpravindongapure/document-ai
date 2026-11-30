@@ -36,18 +36,26 @@ authRouter.post("/auth/register", async (req: Request, res: Response, next) => {
       );
       const user = userRes.rows[0];
 
-      const wsRes = await client.query<{ id: string; name: string }>(
-        `INSERT INTO workspaces (name, owner_id)
-         VALUES ($1, $2)
-         RETURNING id, name`,
-        ["Personal Workspace", user.id],
+      const wsRes = await client.query<{ id: string; name: string; workspace_type: string }>(
+        `INSERT INTO workspaces (name, owner_id, workspace_type)
+         VALUES ($1, $2, 'document')
+         RETURNING id, name, workspace_type`,
+        ["Document Research", user.id],
       );
       const workspace = wsRes.rows[0];
 
+      const agentWsRes = await client.query<{ id: string; name: string; workspace_type: string }>(
+        `INSERT INTO workspaces (name, owner_id, workspace_type)
+         VALUES ($1, $2, 'agent')
+         RETURNING id, name, workspace_type`,
+        ["Agent Studio", user.id],
+      );
+      const agentWorkspace = agentWsRes.rows[0];
+
       await client.query(
         `INSERT INTO workspace_members (workspace_id, user_id, role)
-         VALUES ($1, $2, 'owner')`,
-        [workspace.id, user.id],
+         VALUES ($1, $2, 'owner'), ($3, $2, 'owner')`,
+        [workspace.id, user.id, agentWorkspace.id],
       );
 
       await client.query("COMMIT");

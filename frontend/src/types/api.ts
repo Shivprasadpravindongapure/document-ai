@@ -7,6 +7,7 @@ export interface User {
 export interface Workspace {
   id: string;
   name: string;
+  workspace_type: "document" | "agent";
   role: string;
 }
 
@@ -52,4 +53,38 @@ export interface Conversation {
   workspace_id: string;
   title: string;
   created_at: string;
+}
+
+export interface AgentConfig {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  system_prompt: string;
+  welcome_message: string;
+  primary_color: string;
+  alignment: "left" | "right";
+  avatar_url: string;
+  tone_style: string;
+  is_public: boolean;
+  has_api_key: boolean;
+  created_at: string;
+}
+
+export interface AgentKnowledgeDoc extends DocumentItem {
+  source_type: "agent_upload" | "linked_document";
+}
+
+export interface AgentAnalytics {
+  totalConversations: number;
+  totalMessages: number;
+  avgLatencyMs: number;
+  channelBreakdown: Array<{ channel: string; count: number }>;
+  recentConversations: Array<{
+    id: string;
+    channel: string;
+    created_at: string;
+    first_question: string | null;
+    message_count: string;
+  }>;
 }

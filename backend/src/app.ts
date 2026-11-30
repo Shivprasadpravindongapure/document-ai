@@ -6,6 +6,8 @@ import { query } from "./config/db.js";
 import { env } from "./config/env.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requestIdMiddleware } from "./middleware/requestId.js";
+import { agentsRouter } from "./modules/agents/agents.routes.js";
+import { publicAgentsRouter } from "./modules/agents/publicAgents.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { chatRouter } from "./modules/chat/chat.routes.js";
 import { conversationsRouter } from "./modules/conversations/conversations.routes.js";
@@ -15,14 +17,24 @@ import { workspacesRouter } from "./modules/workspaces/workspaces.routes.js";
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: "cross-origin" },
+    }),
+  );
+
+  // Public widget/embed endpoints allow any origin; authenticated API restricts to FRONTEND_ORIGIN
+  app.use("/api/v1/public", cors());
+  app.use("/api/v1/widget.js", cors());
   app.use(
     cors({
       origin: env.FRONTEND_ORIGIN,
       credentials: true,
     }),
   );
+
   app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ extended: false }));
   app.use(requestIdMiddleware);
 
   const apiLimiter = rateLimit({
@@ -42,11 +54,13 @@ export function createApp() {
     }
   });
 
+  app.use("/api/v1", publicAgentsRouter);
   app.use("/api/v1", authRouter);
   app.use("/api/v1", workspacesRouter);
   app.use("/api/v1", documentsRouter);
   app.use("/api/v1", conversationsRouter);
   app.use("/api/v1", chatRouter);
+  app.use("/api/v1", agentsRouter);
 
   app.use(errorHandler);
   return app;

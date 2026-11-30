@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from "react";
-import { FileSearch } from "lucide-react";
+import { ArrowLeft, FileSearch } from "lucide-react";
 import { api, setAuthToken } from "../../services/api";
 import type { User } from "../../types/api";
 
 interface AuthPageProps {
+  initialMode?: "login" | "register";
+  onBack?: () => void;
   onSuccess: (user: User) => void;
 }
 
-export function AuthPage({ onSuccess }: AuthPageProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+export function AuthPage({ initialMode = "login", onBack, onSuccess }: AuthPageProps) {
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -39,13 +41,23 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-stone-50 px-4">
       <div className="w-full max-w-sm rounded-xl border border-stone-200 bg-white p-7 shadow-sm">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="mb-4 inline-flex items-center gap-1 text-xs font-medium text-stone-500 hover:text-stone-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to Home
+          </button>
+        )}
+
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-stone-900 text-white">
             <FileSearch className="h-4 w-4" />
           </div>
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-stone-900">DocuMind</h1>
-            <p className="text-xs text-stone-500">Document Research Workbench</p>
+            <h1 className="text-base font-semibold tracking-tight text-stone-900">DocuMind AI</h1>
+            <p className="text-xs text-stone-500">Document &amp; Agent Platform</p>
           </div>
         </div>
 
@@ -54,7 +66,9 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
             type="button"
             onClick={() => setMode("login")}
             className={`rounded-md py-1.5 transition ${
-              mode === "login" ? "bg-white text-stone-900 shadow-sm" : "text-stone-600 hover:text-stone-900"
+              mode === "login"
+                ? "bg-white text-stone-900 shadow-sm"
+                : "text-stone-600 hover:text-stone-900"
             }`}
           >
             Sign In
@@ -63,7 +77,9 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
             type="button"
             onClick={() => setMode("register")}
             className={`rounded-md py-1.5 transition ${
-              mode === "register" ? "bg-white text-stone-900 shadow-sm" : "text-stone-600 hover:text-stone-900"
+              mode === "register"
+                ? "bg-white text-stone-900 shadow-sm"
+                : "text-stone-600 hover:text-stone-900"
             }`}
           >
             Create Account
@@ -80,7 +96,7 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder-stone-400 focus:border-stone-900 focus:outline-none"
-                placeholder="Jane Doe"
+                placeholder="Shivprasad"
               />
             </div>
           )}
@@ -121,7 +137,7 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
             disabled={loading}
             className="w-full rounded-lg bg-stone-900 py-2 text-sm font-medium text-white transition hover:bg-stone-800 disabled:opacity-50"
           >
-            {loading ? "Authenticating..." : mode === "login" ? "Sign In" : "Create Workspace"}
+            {loading ? "Authenticating..." : mode === "login" ? "Sign In" : "Create Account"}
           </button>
         </form>
       </div>

@@ -1,18 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowUp, BookOpen, CheckCircle2, Plus, X } from "lucide-react";
+import { ArrowUp, BookOpen, CheckCircle2, Plus, ShieldCheck, X } from "lucide-react";
+import { MarkdownMessage } from "../../components/MarkdownMessage";
 import { api } from "../../services/api";
 import type { ChatMessage, CitationSource, Conversation } from "../../types/api";
 
 interface ChatPanelProps {
   workspaceId: string;
+  selectedDocumentIds?: string[];
 }
 
-export function ChatPanel({ workspaceId }: ChatPanelProps) {
+export function ChatPanel({ workspaceId, selectedDocumentIds = [] }: ChatPanelProps) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [agentMode, setAgentMode] = useState(true);
+  const [auditMode, setAuditMode] = useState(false);
   const [sending, setSending] = useState(false);
   const [selectedCitation, setSelectedCitation] = useState<CitationSource | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +74,8 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
         conversationId: activeConvId,
         question: text,
         agentMode,
+        auditMode,
+        documentIds: selectedDocumentIds.length > 0 ? selectedDocumentIds : undefined,
       });
 
       const assistantMsg: ChatMessage = {
@@ -110,27 +115,48 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
           >
             <Plus className="h-3.5 w-3.5" /> New
           </button>
+          <span className="hidden text-[11px] text-stone-500 md:inline">
+            {selectedDocumentIds.length > 0
+              ? `Scoped to ${selectedDocumentIds.length} selected doc(s)`
+              : "Searching all indexed docs"}
+          </span>
         </div>
 
-        <div className="flex rounded-md border border-stone-200 bg-stone-100 p-0.5 text-xs">
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setAgentMode(true)}
-            className={`rounded px-2.5 py-1 font-medium transition ${
-              agentMode ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"
+            onClick={() => setAuditMode((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              auditMode
+                ? "border-emerald-700 bg-emerald-50 text-emerald-800"
+                : "border-stone-200 bg-white text-stone-600 hover:bg-stone-100"
             }`}
+            title="Validate claims against uploaded documents"
           >
-            Agent Mode
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {auditMode ? "Audit / Verify: ON" : "Audit / Verify"}
           </button>
-          <button
-            type="button"
-            onClick={() => setAgentMode(false)}
-            className={`rounded px-2.5 py-1 font-medium transition ${
-              !agentMode ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"
-            }`}
-          >
-            Direct Search
-          </button>
+
+          <div className="flex rounded-md border border-stone-200 bg-stone-100 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setAgentMode(true)}
+              className={`rounded px-2.5 py-1 font-medium transition ${
+                agentMode ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              Agent Mode
+            </button>
+            <button
+              type="button"
+              onClick={() => setAgentMode(false)}
+              className={`rounded px-2.5 py-1 font-medium transition ${
+                !agentMode ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              Direct Search
+            </button>
+          </div>
         </div>
       </div>
 
@@ -176,7 +202,11 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
                   </div>
                 )}
 
-                <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                {msg.role === "assistant" ? (
+                  <MarkdownMessage content={msg.content} />
+                ) : (
+                  <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                )}
 
                 {msg.sources && msg.sources.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-1.5 border-t border-stone-100 pt-2.5">
