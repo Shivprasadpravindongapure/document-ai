@@ -61,33 +61,68 @@ export function ChatPanel({ workspaceId, selectedDocumentIds = [] }: ChatPanelPr
     setSending(true);
 
     const optimisticUserMsg: ChatMessage = {
-      id: `temp-${Date.now()}`,
+      id: `temp-u-${Date.now()}`,
       role: "user",
       content: text,
       created_at: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, optimisticUserMsg]);
+    const streamMsgId = `temp-a-${Date.now()}`;
+    const optimisticAssistantMsg: ChatMessage = {
+      id: streamMsgId,
+      role: "assistant",
+      content: "",
+      agent_steps: [],
+      sources: [],
+      created_at: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, optimisticUserMsg, optimisticAssistantMsg]);
 
     try {
-      const res = await api.askQuestion({
-        workspaceId,
-        conversationId: activeConvId,
-        question: text,
-        agentMode,
-        auditMode,
-        documentIds: selectedDocumentIds.length > 0 ? selectedDocumentIds : undefined,
-      });
-
-      const assistantMsg: ChatMessage = {
-        id: res.messageId,
-        role: "assistant",
-        content: res.answer,
-        agent_steps: res.agentSteps,
-        sources: res.sources,
-        created_at: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      await api.askQuestionStream(
+        {
+          workspaceId,
+          conversationId: activeConvId,
+          question: text,
+          agentMode,
+          auditMode,
+          documentIds: selectedDocumentIds.length > 0 ? selectedDocumentIds : undefined,
+        },
+        {
+          onStep: (step) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamMsgId
+                  ? { ...m, agent_steps: [...(m.agent_steps ?? []), step] }
+                  : m,
+              ),
+            );
+          },
+          onToken: (token) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamMsgId ? { ...m, content: m.content + token } : m,
+              ),
+            );
+          },
+          onDone: (res) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamMsgId
+                  ? {
+                      ...m,
+                      id: res.messageId,
+                      content: res.answer,
+                      agent_steps: res.agentSteps,
+                      sources: res.sources,
+                    }
+                  : m,
+              ),
+            );
+          },
+        },
+      );
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== streamMsgId));
       setError(err instanceof Error ? err.message : "Failed to get answer");
     } finally {
       setSending(false);

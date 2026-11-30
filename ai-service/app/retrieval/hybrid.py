@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from typing import Optional
+from app.config.settings import settings
 from app.db.pool import pool
 from app.embeddings.embedder import embed_query
+from app.retrieval.reranker import rerank_chunks
 
 
 def list_workspace_documents(
@@ -129,8 +131,12 @@ def search_hybrid(
                 "similarityScore": float(row[6] or 0.0),
             }
 
-    ranked_ids = sorted(rrf_scores.keys(), key=lambda c: rrf_scores[c], reverse=True)[:top_k]
-    return [chunk_map[cid] for cid in ranked_ids]
+    candidate_limit = max(top_k, 16) if settings.reranker_enabled else top_k
+    ranked_ids = sorted(rrf_scores.keys(), key=lambda c: rrf_scores[c], reverse=True)[:candidate_limit]
+    candidates = [chunk_map[cid] for cid in ranked_ids]
+    if settings.reranker_enabled:
+        return rerank_chunks(query, candidates, top_k=top_k)
+    return candidates
 
 
 def read_page_range(

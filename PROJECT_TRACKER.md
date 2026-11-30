@@ -25,6 +25,6 @@
 | :--- | :--- | :---: |
 | Curated RAG Evaluation Set (Recall@K, MRR, citation correctness, no-answer rate) | Sections 9 & 11, Phase 6 | `[x]` Done | `Recall@5/8: 0.818`, `MRR: 0.758`, `Citation: 1.0`, `No-Answer: 0.333` (`14` queries) |
 | Playwright E2E Browser Tests (`register -> upload -> wait -> ask -> inspect citation`) | Section 11, Phase 6 | `[x]` Done | `frontend/e2e/documind.spec.ts` (`1 passed` in `11.8s`, incl. Agent + User B isolation) |
-| Workspace Member Invitations & Granular Role Management UI | Sections 1 & 2 | `[ ]` Pending |
-| Streaming Chat Responses (SSE) & Optional Reranker | Sections 2 & 9 | `[ ]` Pending |
+| Workspace Member Invitations & Granular Role Management UI | Sections 1 & 2 | `[x]` Done | `admin`/`member`/`viewer` invite, role change, remove + `WorkspaceMembersModal` |
+| Streaming Chat Responses (SSE) & Optional Reranker | Sections 2 & 9 | `[x]` Done | `/api/v1/chat/stream` SSE + `reranker.py` (lexical/Cohere, `pytest` 3/3) |
 | Production Cloud Deployment (Supabase, Cloudflare R2, Render, Vercel) + Live Screenshots | Sections 5, 13 (Phase 7), 15 | `[ ]` Pending |

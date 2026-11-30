@@ -9,6 +9,7 @@ import type {
   DocumentItem,
   User,
   Workspace,
+  WorkspaceMember,
 } from "../types/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000/api/v1";
@@ -77,6 +78,41 @@ export const api = {
     return apiFetch<{ workspace: Workspace }>("/workspaces", {
       method: "POST",
       body: JSON.stringify({ name, workspaceType }),
+    });
+  },
+
+  listWorkspaceMembers(workspaceId: string) {
+    return apiFetch<{ members: WorkspaceMember[] }>(`/workspaces/${workspaceId}/members`);
+  },
+
+  inviteWorkspaceMember(
+    workspaceId: string,
+    email: string,
+    role: "admin" | "member" | "viewer",
+  ) {
+    return apiFetch<{ member: WorkspaceMember }>(`/workspaces/${workspaceId}/members`, {
+      method: "POST",
+      body: JSON.stringify({ email, role }),
+    });
+  },
+
+  updateWorkspaceMemberRole(
+    workspaceId: string,
+    userId: string,
+    role: "admin" | "member" | "viewer",
+  ) {
+    return apiFetch<{ member: WorkspaceMember }>(
+      `/workspaces/${workspaceId}/members/${userId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      },
+    );
+  },
+
+  removeWorkspaceMember(workspaceId: string, userId: string) {
+    return apiFetch<void>(`/workspaces/${workspaceId}/members/${userId}`, {
+      method: "DELETE",
     });
   },
 
@@ -171,6 +207,70 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  async askQuestionStream(
+    payload: {
+      workspaceId: string;
+      conversationId: string;
+      question: string;
+      agentMode: boolean;
+      auditMode?: boolean;
+      documentIds?: string[];
+    },
+    handlers: {
+      onStep: (step: AgentStep) => void;
+      onToken: (token: string) => void;
+      onDone: (res: {
+        messageId: string;
+        answer: string;
+        sources: CitationSource[];
+        agentSteps: AgentStep[];
+      }) => void;
+    },
+  ): Promise<void> {
+    const res = await fetch(`${API_BASE}/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok || !res.body) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error?.message || `Streaming request failed (${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() ?? "";
+
+      for (const frame of frames) {
+        if (!frame.trim()) continue;
+        let eventName = "message";
+        let dataLine = "";
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event: ")) eventName = line.slice(7).trim();
+          if (line.startsWith("data: ")) dataLine = line.slice(6);
+        }
+        if (!dataLine) continue;
+        const parsed = JSON.parse(dataLine);
+        if (eventName === "step") handlers.onStep(parsed);
+        else if (eventName === "token") handlers.onToken(parsed.token ?? "");
+        else if (eventName === "done") handlers.onDone(parsed);
+        else if (eventName === "error") throw new Error(parsed.message || "Streaming error");
+      }
+    }
   },
 
   listAgents(workspaceId: string) {
