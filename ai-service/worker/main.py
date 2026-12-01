@@ -10,7 +10,7 @@ from typing import Optional
 from app.chunking.chunker import chunk_pages
 from app.config.settings import settings
 from app.db.pool import pool
-from app.embeddings.embedder import embed_texts
+from app.embeddings.embedder import embed_texts, warmup_embedder
 from app.extraction.extractor import extract_document
 from app.storage.s3 import download_to_temp_file
 
@@ -225,6 +225,10 @@ def _process_job(job: dict) -> None:
 
 def run_worker() -> None:
     print(f"DocuMind Ingestion Worker started ({WORKER_ID})")
+    try:
+        warmup_embedder()
+    except Exception as exc:
+        print(f"[{WORKER_ID}] Embedder warmup warning: {exc}")
     while True:
         try:
             job = _claim_next_job()

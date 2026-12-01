@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bot, FileSearch, Home, LogOut, Users } from "lucide-react";
+import { AdminDashboard } from "./features/admin/AdminDashboard";
 import { AgentStudioPanel } from "./features/agents/AgentStudioPanel";
 import { PublicAgentPage } from "./features/agents/PublicAgentPage";
 import { AuthPage } from "./features/auth/AuthPage";
@@ -41,7 +42,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || user.role === "admin") return;
     api.listWorkspaces().then((res) => {
       setWorkspaces(res.workspaces);
     });
@@ -94,6 +95,10 @@ export function App() {
         onSuccess={(u) => setUser(u)}
       />
     );
+  }
+
+  if (user.role === "admin") {
+    return <AdminDashboard user={user} onLogout={handleLogout} />;
   }
 
   const documentWorkspaces = workspaces.filter((w) => w.workspace_type === "document");

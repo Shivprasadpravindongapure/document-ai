@@ -26,6 +26,8 @@ const envSchema = z.object({
     .transform((v) => v === "true"),
   MAX_FILE_SIZE_BYTES: z.coerce.number().int().positive().default(104_857_600), // 100 MB
   MAX_BATCH_FILES: z.coerce.number().int().positive().default(20),
+  ADMIN_EMAIL: z.string().trim().toLowerCase().email().default("admin@documind.ai"),
+  ADMIN_PASSWORD: z.string().min(8).default("DocuMindAdmin@2026"),
 });
 
 const parsed = envSchema.safeParse(process.env);

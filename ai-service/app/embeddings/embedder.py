@@ -36,3 +36,8 @@ def embed_texts(texts: list[str], batch_size: int = 64) -> list[list[float]]:
 
 def embed_query(query: str) -> list[float]:
     return embed_texts([query], batch_size=1)[0]
+
+
+def warmup_embedder() -> None:
+    """Pre-load the ONNX embedding model in memory on startup."""
+    _get_model()

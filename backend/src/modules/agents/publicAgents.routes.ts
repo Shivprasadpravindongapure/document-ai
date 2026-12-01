@@ -251,7 +251,8 @@ publicAgentsRouter.post(
  * Self-contained embeddable chatbot widget for any external index.html
  */
 publicAgentsRouter.get("/widget.js", (req: Request, res: Response) => {
-  const origin = `${req.protocol}://${req.get("host")}/api/v1`;
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol).split(",")[0].trim();
+  const origin = `${proto}://${req.get("host")}/api/v1`;
   const script = `(function(){
   var s = document.currentScript;
   if(!s) return;
@@ -263,52 +264,94 @@ publicAgentsRouter.get("/widget.js", (req: Request, res: Response) => {
   var history = [];
   var convId = undefined;
 
+  var chatSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  var closeSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  var sendSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+
   var root = document.createElement("div");
   root.style.position = "fixed";
   root.style.bottom = "20px";
   root.style[align] = "20px";
   root.style.zIndex = "99999";
-  root.style.fontFamily = "system-ui,-apple-system,sans-serif";
+  root.style.display = "flex";
+  root.style.flexDirection = "column";
+  root.style.alignItems = align === "left" ? "flex-start" : "flex-end";
+  root.style.fontFamily = "system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
   document.body.appendChild(root);
 
   var btn = document.createElement("button");
-  btn.textContent = "Chat";
+  btn.setAttribute("aria-label", "Open AI Assistant");
+  btn.innerHTML = chatSvg;
   btn.style.background = color;
   btn.style.color = "#fff";
   btn.style.border = "none";
   btn.style.borderRadius = "999px";
-  btn.style.padding = "12px 18px";
-  btn.style.fontSize = "13px";
-  btn.style.fontWeight = "600";
+  btn.style.width = "48px";
+  btn.style.height = "48px";
+  btn.style.display = "inline-flex";
+  btn.style.alignItems = "center";
+  btn.style.justifyContent = "center";
   btn.style.cursor = "pointer";
-  btn.style.boxShadow = "0 6px 20px rgba(0,0,0,0.18)";
+  btn.style.boxShadow = "0 8px 24px rgba(0,0,0,0.22)";
+  btn.style.transition = "transform 0.16s ease, box-shadow 0.16s ease";
+  btn.onmouseenter = function(){ btn.style.transform = "scale(1.06)"; };
+  btn.onmouseleave = function(){ btn.style.transform = "scale(1)"; };
   root.appendChild(btn);
 
   var box = document.createElement("div");
   box.style.display = "none";
-  box.style.width = "340px";
-  box.style.height = "460px";
+  box.style.width = "356px";
+  box.style.maxWidth = "calc(100vw - 32px)";
+  box.style.height = "480px";
+  box.style.maxHeight = "calc(100vh - 96px)";
   box.style.background = "#fff";
   box.style.border = "1px solid #e7e5e4";
-  box.style.borderRadius = "12px";
-  box.style.boxShadow = "0 12px 32px rgba(0,0,0,0.16)";
+  box.style.borderRadius = "16px";
+  box.style.boxShadow = "0 16px 40px rgba(0,0,0,0.18)";
   box.style.flexDirection = "column";
   box.style.overflow = "hidden";
-  box.style.marginBottom = "10px";
+  box.style.marginBottom = "12px";
   root.insertBefore(box, btn);
 
   var header = document.createElement("div");
   header.style.background = color;
   header.style.color = "#fff";
   header.style.padding = "12px 14px";
-  header.style.fontSize = "13px";
-  header.style.fontWeight = "600";
-  header.textContent = "Document Agent";
+  header.style.display = "flex";
+  header.style.alignItems = "center";
+  header.style.justifyContent = "space-between";
+  var titleWrap = document.createElement("div");
+  titleWrap.style.display = "flex";
+  titleWrap.style.alignItems = "center";
+  titleWrap.style.gap = "8px";
+  var dot = document.createElement("span");
+  dot.style.width = "8px";
+  dot.style.height = "8px";
+  dot.style.borderRadius = "999px";
+  dot.style.background = "#34d399";
+  var titleText = document.createElement("span");
+  titleText.style.fontSize = "13px";
+  titleText.style.fontWeight = "600";
+  titleText.textContent = "AI Assistant";
+  titleWrap.appendChild(dot);
+  titleWrap.appendChild(titleText);
+  var closeBtn = document.createElement("button");
+  closeBtn.innerHTML = closeSvg;
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.style.background = "transparent";
+  closeBtn.style.border = "none";
+  closeBtn.style.color = "#fff";
+  closeBtn.style.cursor = "pointer";
+  closeBtn.style.opacity = "0.85";
+  closeBtn.style.padding = "2px";
+  closeBtn.style.display = "inline-flex";
+  header.appendChild(titleWrap);
+  header.appendChild(closeBtn);
   box.appendChild(header);
 
   var msgs = document.createElement("div");
   msgs.style.flex = "1";
-  msgs.style.padding = "12px";
+  msgs.style.padding = "14px";
   msgs.style.overflowY = "auto";
   msgs.style.fontSize = "13px";
   msgs.style.background = "#fafaf9";
@@ -316,24 +359,32 @@ publicAgentsRouter.get("/widget.js", (req: Request, res: Response) => {
 
   var form = document.createElement("form");
   form.style.display = "flex";
+  form.style.alignItems = "center";
   form.style.borderTop = "1px solid #e7e5e4";
-  form.style.padding = "8px";
-  form.style.gap = "6px";
+  form.style.background = "#fff";
+  form.style.padding = "10px";
+  form.style.gap = "8px";
   var input = document.createElement("input");
   input.placeholder = "Ask a question...";
   input.style.flex = "1";
   input.style.border = "1px solid #d6d3d1";
-  input.style.borderRadius = "8px";
-  input.style.padding = "8px 10px";
+  input.style.borderRadius = "10px";
+  input.style.padding = "8px 12px";
   input.style.fontSize = "13px";
+  input.style.outline = "none";
   var send = document.createElement("button");
   send.type = "submit";
-  send.textContent = "Send";
+  send.innerHTML = sendSvg;
+  send.setAttribute("aria-label", "Send");
   send.style.background = color;
   send.style.color = "#fff";
   send.style.border = "none";
-  send.style.borderRadius = "8px";
-  send.style.padding = "0 12px";
+  send.style.borderRadius = "10px";
+  send.style.width = "34px";
+  send.style.height = "34px";
+  send.style.display = "inline-flex";
+  send.style.alignItems = "center";
+  send.style.justifyContent = "center";
   send.style.cursor = "pointer";
   form.appendChild(input);
   form.appendChild(send);
@@ -341,30 +392,42 @@ publicAgentsRouter.get("/widget.js", (req: Request, res: Response) => {
 
   function addMsg(role, text) {
     var d = document.createElement("div");
-    d.style.marginBottom = "8px";
-    d.style.padding = "8px 10px";
-    d.style.borderRadius = "8px";
+    d.style.marginBottom = "10px";
+    d.style.padding = "9px 12px";
+    d.style.borderRadius = "12px";
     d.style.whiteSpace = "pre-wrap";
-    d.style.lineHeight = "1.4";
+    d.style.lineHeight = "1.45";
+    d.style.fontSize = "13px";
     if(role === "user") {
       d.style.background = color;
       d.style.color = "#fff";
-      d.style.marginLeft = "32px";
+      d.style.marginLeft = "36px";
     } else {
       d.style.background = "#fff";
       d.style.color = "#1c1917";
       d.style.border = "1px solid #e7e5e4";
-      d.style.marginRight = "20px";
+      d.style.marginRight = "24px";
     }
     d.textContent = text;
     msgs.appendChild(d);
     msgs.scrollTop = msgs.scrollHeight;
+    return d;
   }
+
+  function toggleBox() {
+    var open = box.style.display === "flex";
+    box.style.display = open ? "none" : "flex";
+    btn.innerHTML = open ? chatSvg : closeSvg;
+    if(!open) input.focus();
+  }
+
+  btn.onclick = toggleBox;
+  closeBtn.onclick = toggleBox;
 
   fetch(apiBase + "/public/agents/" + agentId).then(function(r){ return r.json(); }).then(function(d){
     if(d.agent){
-      header.textContent = d.agent.name;
-      btn.textContent = d.agent.name;
+      titleText.textContent = d.agent.name;
+      btn.title = d.agent.name;
       if(!s.getAttribute("data-color") && d.agent.primaryColor){
         color = d.agent.primaryColor;
         header.style.background = color;
@@ -375,17 +438,14 @@ publicAgentsRouter.get("/widget.js", (req: Request, res: Response) => {
     }
   }).catch(function(){});
 
-  btn.onclick = function(){
-    var open = box.style.display === "flex";
-    box.style.display = open ? "none" : "flex";
-  };
-
   form.onsubmit = function(e){
     e.preventDefault();
     var q = input.value.trim();
     if(!q) return;
     input.value = "";
     addMsg("user", q);
+    var typing = addMsg("assistant", "Thinking...");
+    typing.style.opacity = "0.6";
     send.disabled = true;
     fetch(apiBase + "/public/agents/" + agentId + "/chat", {
       method: "POST",
@@ -395,9 +455,11 @@ publicAgentsRouter.get("/widget.js", (req: Request, res: Response) => {
       if(d.conversationId) convId = d.conversationId;
       var ans = d.answer || "Unable to answer right now.";
       history.push({ role: "user", content: q }, { role: "assistant", content: ans });
-      addMsg("assistant", ans);
+      typing.style.opacity = "1";
+      typing.textContent = ans;
     }).catch(function(){
-      addMsg("assistant", "Connection error.");
+      typing.style.opacity = "1";
+      typing.textContent = "Connection error. Please try again.";
     }).finally(function(){ send.disabled = false; });
   };
 })();`;
