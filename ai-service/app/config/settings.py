@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     r2_endpoint: str
     r2_region: str = "auto"
 
-    worker_poll_interval_seconds: int = 2
+    worker_poll_interval_seconds: float = 0.5
     worker_max_attempts: int = 3
 
     @field_validator("*", mode="before")

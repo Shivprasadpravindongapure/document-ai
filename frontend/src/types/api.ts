@@ -2,6 +2,106 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  role?: "user" | "admin";
+}
+
+export interface AdminOverview {
+  kpis: {
+    totalUsers: number;
+    totalWorkspaces: number;
+    documentWorkspaces: number;
+    agentWorkspaces: number;
+    totalDocuments: number;
+    indexedDocuments: number;
+    activeJobs: number;
+    failedDocuments: number;
+    totalAgents: number;
+    totalAgentConversations: number;
+    totalAgentMessages: number;
+    totalDocConversations: number;
+  };
+  users: Array<{
+    id: string;
+    name: string;
+    email: string;
+    created_at: string;
+    document_workspace_count: number;
+    agent_workspace_count: number;
+    document_count: number;
+    agent_count: number;
+    conversation_count: number;
+    last_active_at: string;
+  }>;
+  incomingDocuments: Array<{
+    id: string;
+    filename: string;
+    file_extension: string;
+    file_size: number;
+    status: string;
+    page_count: number | null;
+    error_message: string | null;
+    created_at: string;
+    updated_at: string;
+    workspace_name: string;
+    workspace_type: "document" | "agent";
+    user_name: string | null;
+    user_email: string | null;
+    progress_percent: number;
+  }>;
+  agents: Array<{
+    id: string;
+    name: string;
+    is_public: boolean;
+    tone_style: string;
+    created_at: string;
+    updated_at: string;
+    owner_name: string;
+    owner_email: string;
+    workspace_name: string;
+    knowledge_count: number;
+    conversation_count: number;
+    message_count: number;
+  }>;
+  events: Array<{
+    event_type: string;
+    summary: string;
+    actor: string;
+    level: "info" | "success" | "error";
+    created_at: string;
+  }>;
+}
+
+export interface AdminUserDetails {
+  user: { id: string; name: string; email: string; created_at: string };
+  workspaces: Array<{ id: string; name: string; workspace_type: "document" | "agent"; role: string; created_at: string }>;
+  documents: Array<{
+    id: string;
+    filename: string;
+    status: string;
+    file_size: number;
+    page_count: number | null;
+    error_message: string | null;
+    created_at: string;
+    workspace_name: string;
+    workspace_type: "document" | "agent";
+  }>;
+  agents: Array<{
+    id: string;
+    name: string;
+    description: string;
+    is_public: boolean;
+    tone_style: string;
+    created_at: string;
+    knowledge_count: number;
+    conversation_count: number;
+  }>;
+  conversations: Array<{
+    id: string;
+    title: string;
+    workspace_name: string;
+    updated_at: string;
+    message_count: number;
+  }>;
 }
 
 export interface Workspace {

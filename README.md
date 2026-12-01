@@ -2,10 +2,22 @@
 
 **Developed by Shivprasad**
 
-DocuMind AI is a multi-tenant, RAG-powered platform with **two independent workspaces** sharing a single extraction, vector-indexing, and LLM orchestration engine:
+DocuMind AI is a multi-tenant, RAG-powered platform with **two independent user workspaces** plus an **Admin Monitor** sharing a single extraction, vector-indexing, and LLM orchestration engine:
 
 1. **Document Workspace (Private Research & Audit):** Upload personal or team documents (up to **20 files per batch**, **100 MB per file**, **25 formats**), run hybrid semantic + full-text search, ask questions in **Research Agent Mode**, verify claims in **Audit / Fact-Check Mode** (`VALID` / `PARTIALLY SUPPORTED` / `CONTRADICTED` / `NOT FOUND`), and inspect page-level citations.
-2. **AI Agent Workspace (Agent Studio & Deploy):** Create multiple custom-branded AI assistants with isolated knowledge bases, optional explicit opt-in linking from Document Workspace, custom colors/alignment/tone, and deploy via **Public URL** (`/agent/:id`), **`<iframe>` Embed** (`/embed/:id`), **Floating JS Widget** (`widget.js`), **REST API** (`x-agent-api-key`), or **WhatsApp Webhook**.
+2. **AI Agent Workspace (Agent Studio, Train & Deploy):** Create multiple custom-branded AI assistants with isolated knowledge bases, train instantly with **Q&A Pairs, Profile/Bio, Text/Rules** or document uploads, test live in the **Playground** with citations & latency, and deploy via **Public URL** (`/agent/:id`), **`<iframe>` Embed** (`/embed/:id`), **Compact Icon-Only Floating Widget** (`widget.js`), **REST API** (`x-agent-api-key`), or **WhatsApp Webhook**.
+3. **Admin Monitor View:** Sign in with admin credentials (`ADMIN_EMAIL` / `ADMIN_PASSWORD`) to monitor active users, per-user Document & Agent workspaces, incoming document uploads/statuses, and live event logs.
+
+---
+
+## Live Deployment
+
+| Service | Host | URL |
+| :--- | :--- | :--- |
+| **Frontend (React + Vite)** | Vercel | https://doc-ai-shiv.vercel.app |
+| **Backend API (Express + TS)** | Render | https://documind-backend-otn5.onrender.com |
+| **AI Service & Worker (FastAPI)** | Hugging Face Spaces | https://prasaddddon-documind-ai-service.hf.space |
+| **Database & Storage** | Supabase | PostgreSQL (`pgvector`) + Supabase Storage (S3) |
 
 ---
 

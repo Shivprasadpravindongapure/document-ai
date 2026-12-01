@@ -99,9 +99,12 @@ export function PublicAgentPage({ agentId, embed = false }: PublicAgentPageProps
         ) : (
           <Bot className="h-4 w-4" />
         )}
-        <div>
-          <h1 className="text-sm font-semibold">{agent.name}</h1>
-          {agent.description && <p className="text-[11px] opacity-85">{agent.description}</p>}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h1 className="truncate text-sm font-semibold">{agent.name}</h1>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" title="Online" />
+          </div>
+          {agent.description && <p className="truncate text-[11px] opacity-85">{agent.description}</p>}
         </div>
       </div>
 

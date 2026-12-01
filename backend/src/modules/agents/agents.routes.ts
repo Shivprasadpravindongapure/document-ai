@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { query } from "../../config/db.js";
+import { env } from "../../config/env.js";
+import { uploadStorageObject } from "../../config/storage.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { assertWorkspaceAccess } from "../../middleware/workspace.js";
@@ -34,6 +36,38 @@ const attachDocsSchema = z.object({
 
 const linkDocSchema = z.object({
   documentId: z.string().uuid(),
+});
+
+const trainTextSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120),
+    content: z.string().trim().max(50_000).optional(),
+    kind: z.enum(["note", "qa", "profile"]).default("note"),
+    qaPairs: z
+      .array(
+        z.object({
+          question: z.string().trim().min(1).max(1000),
+          answer: z.string().trim().min(1).max(5000),
+        }),
+      )
+      .max(50)
+      .optional(),
+  })
+  .refine((d) => (d.content && d.content.length >= 1) || (d.qaPairs && d.qaPairs.length >= 1), {
+    message: "Provide training content or at least one Q&A pair",
+  });
+
+const testChatSchema = z.object({
+  question: z.string().trim().min(1).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(4000),
+      }),
+    )
+    .max(8)
+    .default([]),
 });
 
 export const agentsRouter = Router();
@@ -253,6 +287,153 @@ agentsRouter.post("/agents/:id/knowledge/link", async (req: Request, res: Respon
     );
 
     res.status(201).json({ linked: true, documentId: body.documentId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /agents/:id/knowledge/text
+ * Trains an agent directly from custom text, profile/bio info, or Q&A pairs.
+ */
+agentsRouter.post("/agents/:id/knowledge/text", async (req: Request, res: Response, next) => {
+  try {
+    const agent = await requireAgentAccess(String(req.params.id), req.user!.id, true);
+    const body = trainTextSchema.parse(req.body);
+
+    const slug = body.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 50) || "knowledge";
+    const filename = `${body.kind}-${slug}.md`;
+    const bodyText =
+      body.qaPairs && body.qaPairs.length > 0
+        ? body.qaPairs.map((p) => `Question: ${p.question}\nAnswer: ${p.answer}`).join("\n\n")
+        : (body.content ?? "");
+    const markdown = `# ${body.title}\n\n${bodyText}\n`;
+    const buffer = Buffer.from(markdown, "utf-8");
+    const storageKey = `${agent.workspace_id}/${crypto.randomUUID()}-${filename}`;
+
+    const docRes = await query<{ id: string }>(
+      `INSERT INTO documents (
+        workspace_id, uploaded_by, filename, storage_key, mime_type, file_extension, file_size, status
+      ) VALUES ($1, $2, $3, $4, 'text/markdown', '.md', $5, 'processing')
+      RETURNING id`,
+      [agent.workspace_id, req.user!.id, filename, storageKey, buffer.byteLength],
+    );
+    const documentId = docRes.rows[0].id;
+
+    await query(
+      `INSERT INTO agent_knowledge_sources (agent_id, document_id, source_type, granted_by)
+       VALUES ($1, $2, 'agent_upload', $3)
+       ON CONFLICT (agent_id, document_id) DO NOTHING`,
+      [agent.id, documentId, req.user!.id],
+    );
+
+    // Fast path: index directly in AI service without S3 + worker poll delay
+    let indexedInstantly = false;
+    try {
+      const idxRes = await fetch(`${env.AI_SERVICE_URL}/internal/index-text`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Service-Token": env.AI_SERVICE_TOKEN,
+        },
+        body: JSON.stringify({
+          documentId,
+          workspaceId: agent.workspace_id,
+          title: body.title,
+          text: markdown,
+        }),
+      });
+      indexedInstantly = idxRes.ok;
+    } catch {
+      indexedInstantly = false;
+    }
+
+    if (indexedInstantly) {
+      res.status(201).json({ documentId, filename, status: "indexed" });
+      return;
+    }
+
+    // Fallback: upload to S3 and queue for background worker
+    await uploadStorageObject(storageKey, buffer, "text/markdown");
+    await query(`UPDATE documents SET status = 'queued' WHERE id = $1`, [documentId]);
+    await query(
+      `INSERT INTO processing_jobs (document_id, status, progress_percent)
+       VALUES ($1, 'queued', 0)`,
+      [documentId],
+    );
+
+    res.status(201).json({ documentId, filename, status: "queued" });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /agents/:id/test-chat
+ * Authenticated test playground chat (works for both public and private agents).
+ */
+agentsRouter.post("/agents/:id/test-chat", async (req: Request, res: Response, next) => {
+  try {
+    await requireAgentAccess(String(req.params.id), req.user!.id);
+    const body = testChatSchema.parse(req.body);
+
+    const agentRes = await query<{
+      id: string;
+      workspace_id: string;
+      system_prompt: string;
+      tone_style: string;
+    }>(
+      `SELECT id, workspace_id, system_prompt, tone_style FROM agents WHERE id = $1`,
+      [req.params.id],
+    );
+    const agent = agentRes.rows[0];
+
+    const kbRes = await query<{ document_id: string }>(
+      `SELECT aks.document_id
+       FROM agent_knowledge_sources aks
+       JOIN documents d ON d.id = aks.document_id
+       WHERE aks.agent_id = $1 AND d.status = 'indexed'`,
+      [agent.id],
+    );
+    const documentIds = kbRes.rows.map((r) => r.document_id);
+
+    const started = Date.now();
+    const aiResponse = await fetch(`${env.AI_SERVICE_URL}/internal/chat`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Service-Token": env.AI_SERVICE_TOKEN,
+      },
+      body: JSON.stringify({
+        workspaceId: agent.workspace_id,
+        question: body.question,
+        agentMode: true,
+        systemPrompt: agent.system_prompt,
+        toneStyle: agent.tone_style,
+        documentIds,
+        history: body.history,
+      }),
+    });
+
+    if (!aiResponse.ok) {
+      throw new AppError(502, "AI_SERVICE_ERROR", "Agent failed to respond");
+    }
+
+    const data = (await aiResponse.json()) as {
+      answer: string;
+      sources?: Array<{ documentName: string; page: number; citationOrder: number }>;
+    };
+
+    res.json({
+      answer: data.answer,
+      sources: data.sources ?? [],
+      latencyMs: Date.now() - started,
+      indexedDocCount: documentIds.length,
+    });
   } catch (err) {
     next(err);
   }
