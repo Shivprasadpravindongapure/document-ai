@@ -1,4 +1,5 @@
 from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
@@ -24,9 +25,17 @@ class Settings(BaseSettings):
     r2_secret_access_key: str
     r2_bucket_name: str
     r2_endpoint: str
+    r2_region: str = "auto"
 
     worker_poll_interval_seconds: int = 2
     worker_max_attempts: int = 3
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _strip_strings(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
 
 settings = Settings()

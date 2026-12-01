@@ -9,7 +9,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "./env.js";
 
 export const s3Client = new S3Client({
-  region: "auto",
+  region: env.R2_REGION,
   endpoint: env.R2_ENDPOINT,
   forcePathStyle: env.R2_FORCE_PATH_STYLE,
   credentials: {

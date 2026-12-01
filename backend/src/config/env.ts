@@ -19,6 +19,7 @@ const envSchema = z.object({
   R2_SECRET_ACCESS_KEY: z.string().min(1, "R2_SECRET_ACCESS_KEY is required"),
   R2_BUCKET_NAME: z.string().min(1, "R2_BUCKET_NAME is required"),
   R2_ENDPOINT: z.string().url("R2_ENDPOINT must be a valid URL"),
+  R2_REGION: z.string().min(1).default("auto"),
   R2_FORCE_PATH_STYLE: z
     .enum(["true", "false"])
     .default("true")
