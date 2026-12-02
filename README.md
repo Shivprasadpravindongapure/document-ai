@@ -4,9 +4,9 @@
 
 DocuMind AI is a multi-tenant, RAG-powered platform with **two independent user workspaces** plus an **Admin Monitor** sharing a single extraction, vector-indexing, and LLM orchestration engine:
 
-1. **Document Workspace (Private Research & Audit):** Upload personal or team documents (up to **20 files per batch**, **100 MB per file**, **25 formats**), run hybrid semantic + full-text search, ask questions in **Research Agent Mode**, verify claims in **Audit / Fact-Check Mode** (`VALID` / `PARTIALLY SUPPORTED` / `CONTRADICTED` / `NOT FOUND`), and inspect page-level citations.
-2. **AI Agent Workspace (Agent Studio, Train & Deploy):** Create multiple custom-branded AI assistants with isolated knowledge bases, train instantly with **Q&A Pairs, Profile/Bio, Text/Rules** or document uploads, test live in the **Playground** with citations & latency, and deploy via **Public URL** (`/agent/:id`), **`<iframe>` Embed** (`/embed/:id`), **Compact Icon-Only Floating Widget** (`widget.js`), **REST API** (`x-agent-api-key`), or **WhatsApp Webhook**.
-3. **Admin Monitor View:** Sign in with admin credentials (`ADMIN_EMAIL` / `ADMIN_PASSWORD`) to monitor active users, per-user Document & Agent workspaces, incoming document uploads/statuses, and live event logs.
+1. **Document Workspace (Private Research & Audit):** Upload personal or team documents (up to **20 files per batch**, **100 MB per file**, **25 formats**), track live upload progress & speed, run hybrid semantic + full-text search, ask questions in **Research Agent Mode**, verify claims in **Audit / Fact-Check Mode** (`VALID` / `PARTIALLY SUPPORTED` / `CONTRADICTED` / `NOT FOUND`), and inspect page-level citations.
+2. **AI Agent Workspace (Agent Studio, Train & Deploy):** Create multiple custom-branded AI assistants with isolated knowledge bases, train with **Q&A Pairs, Profile/Bio, Text/Rules** or document uploads, test live in the **Playground**, and deploy via **Public URL** (`/agent/:id`), **`<iframe>` Embed** (`/embed/:id`), **Compact Icon-Only Floating Widget** (`widget.js`), **REST API** (`x-agent-api-key`), or **WhatsApp Webhook**.
+3. **Admin Monitor View:** Sign in with admin credentials (`ADMIN_EMAIL` / `ADMIN_PASSWORD`) to monitor active users, per-user Document & Agent workspaces, incoming document pipelines, and live platform event logs.
 
 ---
 
@@ -17,7 +17,8 @@ DocuMind AI is a multi-tenant, RAG-powered platform with **two independent user 
 | **Frontend (React + Vite)** | Vercel | https://doc-ai-shiv.vercel.app |
 | **Backend API (Express + TS)** | Render | https://documind-backend-otn5.onrender.com |
 | **AI Service & Worker (FastAPI)** | Hugging Face Spaces | https://prasaddddon-documind-ai-service.hf.space |
-| **Database & Storage** | Supabase | PostgreSQL (`pgvector`) + Supabase Storage (S3) |
+| **Database & Vector Store** | Supabase | PostgreSQL 16 + `pgvector` (HNSW + GIN) |
+| **Object Storage** | Backblaze B2 | S3-Compatible Private Bucket (`100 MB`/file) |
 
 ---
 
@@ -35,7 +36,7 @@ DocuMind AI is a multi-tenant, RAG-powered platform with **two independent user 
 | **Public API & Auth** | Node.js, Express, TypeScript, Zod, JWT, `bcryptjs`, AWS S3 SDK |
 | **AI Service & Worker** | Python 3.13, FastAPI, Uvicorn, Groq (`openai/gpt-oss-120b`), `fastembed` (`BAAI/bge-base-en-v1.5`, 768-dim ONNX) |
 | **Database & Search** | PostgreSQL 16 + `pgvector` (HNSW cosine) + `tsvector` (GIN) + Reciprocal Rank Fusion (RRF) |
-| **Object Storage** | MinIO (local S3) / Cloudflare R2 (production) |
+| **Object Storage** | MinIO (local S3) / Backblaze B2 / Cloudflare R2 / Supabase Storage |
 
 ```text
 Browser (React) ──▶ Express API (:4000) ──▶ PostgreSQL + pgvector (:5432)
@@ -151,6 +152,13 @@ cd ai-service && python -m eval.run_eval
 - **Citation Correctness:** `1.000` (100% on answerable queries)
 - **No-Answer Accuracy:** `0.333` (keyword refusal heuristic)
 - **Playwright E2E:** `1 passed` (`register → upload → wait → ask → inspect citation → create/link agent → public/embed → user B isolation`)
+
+---
+
+## Ingestion & Performance Architecture
+- **Direct Fast-Path (`≤ 10 MB`):** Files up to 10 MB are verified in-memory and indexed directly via `/internal/index-file` in parallel with S3 persistence.
+- **Progressive Large-PDF Streaming (`10–100 MB`):** Streams PDFs in 40-page batches, skips Tesseract OCR on digital PDFs (runs parallel 150 DPI OCR only on scanned PDFs), and bulk-inserts vectors via PostgreSQL `COPY`.
+- **Non-Blocking Multi-File UI:** Real-time `XMLHttpRequest` progress bars with live transfer speed (`MB/s` / `KB/s`) and concurrent uploads.
 
 ---
 

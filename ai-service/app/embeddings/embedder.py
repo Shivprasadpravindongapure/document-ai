@@ -22,7 +22,7 @@ def _get_model() -> TextEmbedding:
     return _model
 
 
-def embed_texts(texts: list[str], batch_size: int = 64) -> list[list[float]]:
+def embed_texts(texts: list[str], batch_size: int = 128) -> list[list[float]]:
     """
     Generate 768-dim embeddings locally via ONNX FastEmbed (BAAI/bge-base-en-v1.5).
     Uses multi-threaded ONNX Runtime for fast throughput on large documents.

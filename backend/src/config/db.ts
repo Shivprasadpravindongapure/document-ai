@@ -4,8 +4,9 @@ import { env } from "./env.js";
 export const pool = new Pool({
   connectionString: env.DATABASE_URL,
   max: 20,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
+  idleTimeoutMillis: 20_000,
+  connectionTimeoutMillis: 15_000,
+  keepAlive: true,
 });
 
 pool.on("error", (err) => {

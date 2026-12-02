@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { FileText, RefreshCw, Trash2, Upload } from "lucide-react";
-import { api } from "../../services/api";
+import { api, type UploadFileProgress } from "../../services/api";
 import type { DocumentItem } from "../../types/api";
 
 const ACCEPTED_EXTENSIONS =
@@ -24,7 +24,7 @@ export function DocumentPanel({
   onClearSelection,
 }: DocumentPanelProps) {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const [activeUploads, setActiveUploads] = useState<Record<string, UploadFileProgress>>({});
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -45,7 +45,7 @@ export function DocumentPanel({
   useEffect(() => {
     const active = documents.some((d) => d.status === "queued" || d.status === "processing");
     if (!active) return;
-    const timer = setInterval(refresh, 2000);
+    const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
   }, [documents, workspaceId]);
 
@@ -64,15 +64,23 @@ export function DocumentPanel({
       return;
     }
 
-    setUploading(true);
+    if (fileInputRef.current) fileInputRef.current.value = "";
     try {
-      await api.uploadBatch(workspaceId, files);
+      await api.uploadBatch(workspaceId, files, (prog) => {
+        setActiveUploads((prev) => {
+          const next = { ...prev };
+          if (prog.status === "done") {
+            delete next[prog.documentId];
+            refresh();
+          } else {
+            next[prog.documentId] = prog;
+          }
+          return next;
+        });
+      });
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
 
@@ -137,7 +145,9 @@ export function DocumentPanel({
           >
             <Upload className="h-4 w-4 text-stone-600" />
             <span className="mt-1.5 text-xs font-medium text-stone-800">
-              {uploading ? "Uploading batch to storage..." : "Drop files or click to upload"}
+              {Object.keys(activeUploads).length > 0
+                ? `Uploading ${Object.keys(activeUploads).length} file(s) — drop more anytime`
+                : "Drop files or click to upload"}
             </span>
             <span className="mt-0.5 text-[11px] text-stone-500">
               Up to 20 files at once • 100 MB max/file • 25 formats
@@ -147,11 +157,48 @@ export function DocumentPanel({
               type="file"
               multiple
               accept={ACCEPTED_EXTENSIONS}
-              disabled={uploading}
               onChange={(e) => processFiles(Array.from(e.target.files ?? []))}
               className="hidden"
             />
           </label>
+        )}
+
+        {Object.values(activeUploads).length > 0 && (
+          <div className="mt-2.5 space-y-2">
+            {Object.values(activeUploads).map((u) => {
+              const speedLabel =
+                u.speedBps >= 1024 * 1024
+                  ? `${(u.speedBps / (1024 * 1024)).toFixed(1)} MB/s`
+                  : u.speedBps > 0
+                    ? `${Math.round(u.speedBps / 1024)} KB/s`
+                    : "";
+              return (
+                <div
+                  key={u.documentId}
+                  className="rounded-md border border-stone-200 bg-stone-50 px-2.5 py-2 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium text-stone-800">{u.filename}</span>
+                    <span className="shrink-0 text-stone-600">
+                      {u.status === "verifying"
+                        ? "Verifying..."
+                        : u.status === "error"
+                          ? "Failed"
+                          : `${u.percent}%${speedLabel ? ` • ${speedLabel}` : ""}`}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        u.status === "error" ? "bg-red-500" : "bg-stone-900"
+                      }`}
+                      style={{ width: `${u.percent}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
 
         {error && (

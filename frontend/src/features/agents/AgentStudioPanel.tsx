@@ -18,7 +18,7 @@ import {
   Upload,
 } from "lucide-react";
 import { MarkdownMessage } from "../../components/MarkdownMessage";
-import { api } from "../../services/api";
+import { api, type UploadFileProgress } from "../../services/api";
 import type {
   AgentAnalytics,
   AgentConfig,
@@ -56,7 +56,7 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
 
   // Knowledge Base
   const [kbDocs, setKbDocs] = useState<AgentKnowledgeDoc[]>([]);
-  const [uploadingKb, setUploadingKb] = useState(false);
+  const [activeKbUploads, setActiveKbUploads] = useState<Record<string, UploadFileProgress>>({});
   const [kbError, setKbError] = useState<string | null>(null);
   const kbFileRef = useRef<HTMLInputElement>(null);
   const [linkSourceWsId, setLinkSourceWsId] = useState(documentWorkspaces[0]?.id ?? "");
@@ -200,17 +200,26 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
 
   async function handleKbUpload(fileList: FileList | null) {
     if (!selectedAgent || !fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    if (kbFileRef.current) kbFileRef.current.value = "";
     setKbError(null);
-    setUploadingKb(true);
+    const agentId = selectedAgent.id;
     try {
-      const uploadedIds = await api.uploadBatch(workspaceId, Array.from(fileList));
-      await api.attachAgentKnowledge(selectedAgent.id, uploadedIds);
-      await refreshKnowledge(selectedAgent.id);
+      const uploadedIds = await api.uploadBatch(workspaceId, files, (prog) => {
+        setActiveKbUploads((prev) => {
+          const next = { ...prev };
+          if (prog.status === "done") {
+            delete next[prog.documentId];
+          } else {
+            next[prog.documentId] = prog;
+          }
+          return next;
+        });
+      });
+      await api.attachAgentKnowledge(agentId, uploadedIds);
+      await refreshKnowledge(agentId);
     } catch (err) {
       setKbError(err instanceof Error ? err.message : "Upload failed");
-    } finally {
-      setUploadingKb(false);
-      if (kbFileRef.current) kbFileRef.current.value = "";
     }
   }
 
@@ -612,17 +621,53 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
                       <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-stone-300 bg-stone-50 p-5 text-center hover:border-stone-500">
                         <Upload className="h-5 w-5 text-stone-600" />
                         <span className="mt-2 text-xs font-medium text-stone-800">
-                          {uploadingKb ? "Uploading..." : "Select up to 20 files (100 MB max)"}
+                          {Object.keys(activeKbUploads).length > 0
+                            ? `Uploading ${Object.keys(activeKbUploads).length} file(s) — select more anytime`
+                            : "Select up to 20 files (100 MB max)"}
                         </span>
                         <input
                           ref={kbFileRef}
                           type="file"
                           multiple
-                          disabled={uploadingKb}
                           onChange={(e) => handleKbUpload(e.target.files)}
                           className="hidden"
                         />
                       </label>
+                      {Object.values(activeKbUploads).length > 0 && (
+                        <div className="mt-2.5 space-y-1.5">
+                          {Object.values(activeKbUploads).map((u) => {
+                            const speedLabel =
+                              u.speedBps >= 1024 * 1024
+                                ? `${(u.speedBps / (1024 * 1024)).toFixed(1)} MB/s`
+                                : u.speedBps > 0
+                                  ? `${Math.round(u.speedBps / 1024)} KB/s`
+                                  : "";
+                            return (
+                              <div
+                                key={u.documentId}
+                                className="rounded border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px]"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate font-medium text-stone-800">
+                                    {u.filename}
+                                  </span>
+                                  <span className="shrink-0 text-stone-600">
+                                    {u.status === "verifying"
+                                      ? "Verifying..."
+                                      : `${u.percent}%${speedLabel ? ` • ${speedLabel}` : ""}`}
+                                  </span>
+                                </div>
+                                <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-stone-200">
+                                  <div
+                                    className="h-full bg-stone-900 transition-all duration-150"
+                                    style={{ width: `${u.percent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                       {kbError && <p className="mt-2 text-xs text-red-700">{kbError}</p>}
                     </div>
 
