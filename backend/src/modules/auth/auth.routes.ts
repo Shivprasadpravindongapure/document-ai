@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { Router, type Request, type Response } from "express";
 import { pool, query } from "../../config/db.js";
+import { env } from "../../config/env.js";
 import { requireAuth, signAccessToken } from "../../middleware/auth.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { loginSchema, registerSchema } from "./auth.schema.js";
@@ -10,6 +11,9 @@ export const authRouter = Router();
 authRouter.post("/auth/register", async (req: Request, res: Response, next) => {
   try {
     const body = registerSchema.parse(req.body);
+    if (body.email === env.ADMIN_EMAIL) {
+      throw new AppError(409, "EMAIL_EXISTS", "Email is already registered");
+    }
     const existing = await query<{ id: string }>(
       `SELECT id FROM users WHERE email = $1`,
       [body.email],
@@ -80,6 +84,19 @@ authRouter.post("/auth/register", async (req: Request, res: Response, next) => {
 authRouter.post("/auth/login", async (req: Request, res: Response, next) => {
   try {
     const body = loginSchema.parse(req.body);
+
+    if (body.email === env.ADMIN_EMAIL && body.password === env.ADMIN_PASSWORD) {
+      const adminUser = {
+        id: "admin",
+        name: "Platform Admin",
+        email: env.ADMIN_EMAIL,
+        role: "admin" as const,
+      };
+      const token = signAccessToken(adminUser);
+      res.json({ user: adminUser, accessToken: token });
+      return;
+    }
+
     const result = await query<{
       id: string;
       name: string;
@@ -112,6 +129,18 @@ authRouter.post("/auth/login", async (req: Request, res: Response, next) => {
 
 authRouter.get("/me", requireAuth, async (req: Request, res: Response, next) => {
   try {
+    if (req.user!.role === "admin") {
+      res.json({
+        user: {
+          id: "admin",
+          name: "Platform Admin",
+          email: req.user!.email,
+          role: "admin",
+        },
+      });
+      return;
+    }
+
     const result = await query<{
       id: string;
       name: string;

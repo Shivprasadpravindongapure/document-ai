@@ -1,4 +1,6 @@
 import type {
+  AdminOverview,
+  AdminUserDetails,
   AgentAnalytics,
   AgentConfig,
   AgentKnowledgeDoc,
@@ -561,6 +563,40 @@ export const api = {
     });
   },
 
+  trainAgentText(
+    agentId: string,
+    payload: {
+      title: string;
+      content?: string;
+      kind: "note" | "qa" | "profile";
+      qaPairs?: Array<{ question: string; answer: string }>;
+    },
+  ) {
+    return apiFetch<{ documentId: string; filename: string; status: string }>(
+      `/agents/${agentId}/knowledge/text`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  testChatAgent(
+    agentId: string,
+    question: string,
+    history: Array<{ role: "user" | "assistant"; content: string }>,
+  ) {
+    return apiFetch<{
+      answer: string;
+      sources: CitationSource[];
+      latencyMs: number;
+      indexedDocCount: number;
+    }>(`/agents/${agentId}/test-chat`, {
+      method: "POST",
+      body: JSON.stringify({ question, history }),
+    });
+  },
+
   unlinkAgentKnowledge(agentId: string, documentId: string) {
     return apiFetch<void>(`/agents/${agentId}/knowledge/${documentId}`, {
       method: "DELETE",
@@ -575,6 +611,14 @@ export const api = {
 
   getAgentAnalytics(agentId: string) {
     return apiFetch<{ analytics: AgentAnalytics }>(`/agents/${agentId}/analytics`);
+  },
+
+  getAdminOverview() {
+    return apiFetch<AdminOverview>("/admin/overview");
+  },
+
+  getAdminUserDetails(userId: string) {
+    return apiFetch<AdminUserDetails>(`/admin/users/${userId}/details`);
   },
 
   getPublicAgent(id: string) {

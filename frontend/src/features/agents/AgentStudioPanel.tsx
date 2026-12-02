@@ -10,8 +10,10 @@ import {
   ExternalLink,
   KeyRound,
   Link2,
+  MessageSquare,
   Plus,
   Settings2,
+  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -36,9 +38,9 @@ interface AgentStudioPanelProps {
 export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudioPanelProps) {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"configure" | "knowledge" | "integrate" | "playground">(
-    "configure",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "configure" | "knowledge" | "train" | "integrate" | "playground"
+  >("configure");
 
   // Configure form
   const [name, setName] = useState("");
@@ -59,15 +61,28 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
   const kbFileRef = useRef<HTMLInputElement>(null);
   const [linkSourceWsId, setLinkSourceWsId] = useState(documentWorkspaces[0]?.id ?? "");
   const [linkableDocs, setLinkableDocs] = useState<DocumentItem[]>([]);
+  const [trainKind, setTrainKind] = useState<"note" | "qa" | "profile">("qa");
+  const [trainTitle, setTrainTitle] = useState("");
+  const [trainContent, setTrainContent] = useState("");
+  const [qaPairs, setQaPairs] = useState<Array<{ question: string; answer: string }>>([
+    { question: "", answer: "" },
+  ]);
+  const [trainingText, setTrainingText] = useState(false);
+  const [trainMsg, setTrainMsg] = useState<string | null>(null);
 
   // Integrations & API Key
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [revealedApiKey, setRevealedApiKey] = useState<string | null>(null);
 
   // Playground & Analytics
-  const [testMsgs, setTestMsgs] = useState<Array<{ role: "user" | "assistant"; content: string }>>(
-    [],
-  );
+  const [testMsgs, setTestMsgs] = useState<
+    Array<{
+      role: "user" | "assistant";
+      content: string;
+      sources?: Array<{ documentName: string; page: number; citationOrder: number }>;
+      latencyMs?: number;
+    }>
+  >([]);
   const [testInput, setTestInput] = useState("");
   const [testing, setTesting] = useState(false);
   const [analytics, setAnalytics] = useState<AgentAnalytics | null>(null);
@@ -123,7 +138,7 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
     if (!selectedAgent) return;
     const active = kbDocs.some((d) => d.status === "queued" || d.status === "processing");
     if (!active) return;
-    const t = setInterval(() => refreshKnowledge(selectedAgent.id), 2000);
+    const t = setInterval(() => refreshKnowledge(selectedAgent.id), 1000);
     return () => clearInterval(t);
   }, [kbDocs, selectedAgent?.id]);
 
@@ -220,6 +235,50 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
     setKbDocs((prev) => prev.filter((d) => d.id !== docId));
   }
 
+  async function handleTrainText(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedAgent || trainingText) return;
+    setKbError(null);
+    setTrainMsg(null);
+
+    const validPairs = qaPairs
+      .map((p) => ({ question: p.question.trim(), answer: p.answer.trim() }))
+      .filter((p) => p.question.length > 0 && p.answer.length > 0);
+
+    if (trainKind === "qa") {
+      if (validPairs.length === 0) {
+        setKbError("Enter at least one Question and Answer.");
+        return;
+      }
+    } else if (!trainTitle.trim() || !trainContent.trim()) {
+      setKbError("Enter both a title and training content.");
+      return;
+    }
+
+    setTrainingText(true);
+    try {
+      const res = await api.trainAgentText(selectedAgent.id, {
+        title: trainTitle.trim() || (trainKind === "qa" ? "Custom Q&A" : "Training Note"),
+        content: trainKind === "qa" ? undefined : trainContent.trim(),
+        kind: trainKind,
+        qaPairs: trainKind === "qa" ? validPairs : undefined,
+      });
+      setTrainTitle("");
+      setTrainContent("");
+      setQaPairs([{ question: "", answer: "" }]);
+      setTrainMsg(
+        res.status === "indexed"
+          ? `Trained "${res.filename}" — ready now!`
+          : `Trained "${res.filename}" — indexing now...`,
+      );
+      await refreshKnowledge(selectedAgent.id);
+    } catch (err) {
+      setKbError(err instanceof Error ? err.message : "Failed to save training knowledge");
+    } finally {
+      setTrainingText(false);
+    }
+  }
+
   async function handleRotateKey() {
     if (!selectedAgent) return;
     const res = await api.rotateAgentApiKey(selectedAgent.id);
@@ -229,25 +288,44 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
     );
   }
 
-  async function handleTestSend(e: FormEvent) {
-    e.preventDefault();
-    if (!selectedAgent || !testInput.trim() || testing) return;
-    const q = testInput.trim();
+  async function sendTestQuestion(question: string) {
+    if (!selectedAgent || !question.trim() || testing) return;
+    const q = question.trim();
     setTestInput("");
     setTestMsgs((prev) => [...prev, { role: "user", content: q }]);
     setTesting(true);
     try {
-      const res = await api.chatPublicAgent(selectedAgent.id, q, testMsgs.slice(-4), "web");
-      setTestMsgs((prev) => [...prev, { role: "assistant", content: res.answer }]);
-      refreshAnalytics(selectedAgent.id);
-    } catch {
+      const historyPayload = testMsgs.slice(-4).map((m) => ({ role: m.role, content: m.content }));
+      const res = await api.testChatAgent(selectedAgent.id, q, historyPayload);
       setTestMsgs((prev) => [
         ...prev,
-        { role: "assistant", content: "Unable to respond. Ensure the agent is Public and has Ready documents." },
+        {
+          role: "assistant",
+          content: res.answer,
+          sources: res.sources,
+          latencyMs: res.latencyMs,
+        },
+      ]);
+      refreshAnalytics(selectedAgent.id);
+    } catch (err) {
+      setTestMsgs((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content:
+            err instanceof Error
+              ? err.message
+              : "Unable to respond. Ensure your AI service is running and documents are Ready.",
+        },
       ]);
     } finally {
       setTesting(false);
     }
+  }
+
+  async function handleTestSend(e: FormEvent) {
+    e.preventDefault();
+    await sendTestQuestion(testInput);
   }
 
   function copyText(key: string, value: string) {
@@ -343,6 +421,7 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
                 {[
                   { id: "configure", label: "Configure", icon: Settings2 },
                   { id: "knowledge", label: `Knowledge Base (${kbDocs.length})`, icon: Database },
+                  { id: "train", label: "Train Agent", icon: Sparkles },
                   { id: "integrate", label: "Integrate & Deploy", icon: Code2 },
                   { id: "playground", label: "Playground & Analytics", icon: BarChart3 },
                 ].map((tab) => {
@@ -673,8 +752,231 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
                 </div>
               )}
 
+              {activeTab === "train" && (
+                <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-12">
+                  <div className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-7">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-stone-500">
+                          <Sparkles className="h-3.5 w-3.5 text-stone-800" />
+                          Train {selectedAgent.name}
+                        </h3>
+                        <p className="mt-0.5 text-[11px] text-stone-500">
+                          Add as many Q&amp;As, facts, bio details, or instructions as you want — each
+                          entry is indexed into this bot&apos;s private RAG memory.
+                        </p>
+                      </div>
+                      <div className="flex gap-1 rounded-lg bg-stone-100 p-0.5 text-[11px]">
+                        {(
+                          [
+                            { id: "qa", label: "Q&A Pairs" },
+                            { id: "profile", label: "Profile / Bio" },
+                            { id: "note", label: "Text / Rules" },
+                          ] as const
+                        ).map((k) => (
+                          <button
+                            key={k.id}
+                            type="button"
+                            onClick={() => setTrainKind(k.id)}
+                            className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                              trainKind === k.id
+                                ? "bg-white text-stone-900 shadow-sm"
+                                : "text-stone-600 hover:text-stone-900"
+                            }`}
+                          >
+                            {k.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleTrainText} className="mt-4 space-y-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                          Topic / Title
+                        </label>
+                        <input
+                          type="text"
+                          value={trainTitle}
+                          onChange={(e) => setTrainTitle(e.target.value)}
+                          placeholder={
+                            trainKind === "qa"
+                              ? "e.g., Personal Info & FAQ (optional)"
+                              : trainKind === "profile"
+                                ? "e.g., About Me & Skills"
+                                : "e.g., Support Policy & Pricing"
+                          }
+                          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs text-stone-900 focus:border-stone-900 focus:outline-none"
+                        />
+                      </div>
+
+                      {trainKind === "qa" ? (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-medium text-stone-600">
+                              Question &amp; Answer Pairs ({qaPairs.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQaPairs((prev) => [...prev, { question: "", answer: "" }])
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-stone-200 px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+                            >
+                              <Plus className="h-3 w-3" />
+                              Add Q&amp;A Pair
+                            </button>
+                          </div>
+
+                          {qaPairs.map((pair, idx) => (
+                            <div
+                              key={idx}
+                              className="space-y-2 rounded-lg border border-stone-200 bg-stone-50 p-3"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <input
+                                  type="text"
+                                  value={pair.question}
+                                  onChange={(e) =>
+                                    setQaPairs((prev) =>
+                                      prev.map((p, i) =>
+                                        i === idx ? { ...p, question: e.target.value } : p,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="Question (e.g., What is your age?)"
+                                  className="flex-1 rounded-md border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-stone-900 focus:outline-none"
+                                />
+                                {qaPairs.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setQaPairs((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    className="rounded p-1 text-stone-400 hover:bg-stone-200 hover:text-red-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <textarea
+                                rows={2}
+                                value={pair.answer}
+                                onChange={(e) =>
+                                  setQaPairs((prev) =>
+                                    prev.map((p, i) =>
+                                      i === idx ? { ...p, answer: e.target.value } : p,
+                                    ),
+                                  )
+                                }
+                                placeholder="Answer (e.g., 20)"
+                                className="w-full rounded-md border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-stone-900 focus:outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                            Training Content
+                          </label>
+                          <textarea
+                            rows={6}
+                            value={trainContent}
+                            onChange={(e) => setTrainContent(e.target.value)}
+                            placeholder="Paste any facts, portfolio details, instructions, or guidelines for this agent..."
+                            className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs text-stone-900 focus:border-stone-900 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      {kbError && <p className="text-xs text-red-700">{kbError}</p>}
+                      {trainMsg && <p className="text-xs text-emerald-700">{trainMsg}</p>}
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="submit"
+                          disabled={trainingText}
+                          className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-40"
+                        >
+                          {trainingText ? "Training Agent..." : "Save & Train Agent"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <div className="space-y-4 rounded-xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+                        Trained Memory ({kbDocs.length})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("playground")}
+                        className="rounded-md border border-stone-200 px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+                      >
+                        Test in Playground →
+                      </button>
+                    </div>
+                    <div className="max-h-[420px] divide-y divide-stone-100 overflow-y-auto">
+                      {kbDocs.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-stone-400">
+                          No trained data yet. Add Q&amp;As or text on the left!
+                        </p>
+                      ) : (
+                        kbDocs.map((d) => (
+                          <div key={d.id} className="flex items-center justify-between py-2.5 text-xs">
+                            <div className="min-w-0 pr-2">
+                              <p className="truncate font-medium text-stone-900">{d.filename}</p>
+                              <p className="text-[11px] text-stone-500">
+                                <span
+                                  className={
+                                    d.status === "indexed"
+                                      ? "font-medium text-emerald-700"
+                                      : d.status === "failed"
+                                        ? "font-medium text-red-700"
+                                        : "font-medium text-amber-700"
+                                  }
+                                >
+                                  {d.status === "indexed" ? "● Ready" : `${d.status} (${d.progress_percent}%)`}
+                                </span>
+                                {d.page_count ? ` • ${d.page_count} pp.` : ""}
+                              </p>
+                            </div>
+                            <button
+                              onClick={() => handleUnlinkDoc(d.id)}
+                              className="shrink-0 rounded border border-stone-200 px-2 py-1 text-[11px] text-stone-600 hover:bg-stone-100"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {activeTab === "integrate" && (
                 <div className="mx-auto max-w-3xl space-y-4">
+                  <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+                    <div>
+                      <h4 className="text-xs font-semibold text-stone-900">
+                        Compact Icon-Only Widget Launcher
+                      </h4>
+                      <p className="mt-1 text-xs text-stone-500">
+                        Embeds as a sleek 48px circular icon in the bottom-{alignment} corner — no
+                        bulky text pill, expands into a full chat window on click.
+                      </p>
+                    </div>
+                    <div
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white shadow-lg"
+                      style={{ backgroundColor: primaryColor }}
+                      title={name}
+                    >
+                      <MessageSquare className="h-5 w-5" />
+                    </div>
+                  </div>
                   {[
                     { key: "url", title: "1. Unique Public Agent URL", value: shareUrl, link: shareUrl },
                     { key: "iframe", title: "2. Website <iframe> Embed Code", value: iframeCode },
@@ -747,15 +1049,39 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
 
               {activeTab === "playground" && (
                 <div className="grid h-full grid-cols-12 gap-5">
-                  <div className="col-span-7 flex h-[540px] flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm">
-                    <div className="px-4 py-3 text-white" style={{ backgroundColor: primaryColor }}>
-                      <p className="text-xs font-semibold">{name} — Test Playground</p>
+                  <div className="col-span-7 flex h-[560px] flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm">
+                    <div
+                      className="flex items-center justify-between px-4 py-3 text-white"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                        <p className="text-xs font-semibold">{name} — Test Playground</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px]">
+                          {kbDocs.filter((d) => d.status === "indexed").length} ready sources
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTestMsgs([{ role: "assistant", content: welcomeMessage }])}
+                          className="rounded bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25"
+                        >
+                          Reset
+                        </button>
+                      </div>
                     </div>
                     <div className="flex-1 space-y-2.5 overflow-y-auto bg-stone-50 p-4 text-xs">
+                      {kbDocs.filter((d) => d.status === "indexed").length === 0 && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                          No indexed knowledge sources yet. Go to <strong>Knowledge Base</strong> to
+                          upload files or quick-train with text/Q&amp;A.
+                        </div>
+                      )}
                       {testMsgs.map((m, i) => (
                         <div
                           key={i}
-                          className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+                          className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
                         >
                           <div
                             className={`max-w-[85%] rounded-lg px-3 py-2 ${
@@ -771,9 +1097,41 @@ export function AgentStudioPanel({ workspaceId, documentWorkspaces }: AgentStudi
                               m.content
                             )}
                           </div>
+                          {m.role === "assistant" && (m.sources?.length || m.latencyMs) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-stone-500">
+                              {m.sources?.map((s, idx) => (
+                                <span
+                                  key={idx}
+                                  className="rounded border border-stone-200 bg-white px-1.5 py-0.5"
+                                >
+                                  {s.documentName} · p.{s.page}
+                                </span>
+                              ))}
+                              {m.latencyMs ? <span>{m.latencyMs} ms</span> : null}
+                            </div>
+                          )}
                         </div>
                       ))}
-                      {testing && <p className="text-[11px] text-stone-400">Querying agent...</p>}
+                      {testMsgs.length <= 1 &&
+                        kbDocs.some((d) => d.status === "indexed") && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {[
+                              "Summarize what you know",
+                              "What are the key details?",
+                              "List main topics covered",
+                            ].map((prompt) => (
+                              <button
+                                key={prompt}
+                                type="button"
+                                onClick={() => sendTestQuestion(prompt)}
+                                className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] text-stone-700 hover:border-stone-400"
+                              >
+                                {prompt}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      {testing && <p className="text-[11px] text-stone-400">Searching RAG knowledge &amp; generating...</p>}
                     </div>
                     <form
                       onSubmit={handleTestSend}

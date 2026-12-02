@@ -7,6 +7,7 @@ import { env } from "./config/env.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requestIdMiddleware } from "./middleware/requestId.js";
 import { agentsRouter } from "./modules/agents/agents.routes.js";
+import { adminRouter } from "./modules/admin/admin.routes.js";
 import { publicAgentsRouter } from "./modules/agents/publicAgents.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { chatRouter } from "./modules/chat/chat.routes.js";
@@ -61,6 +62,7 @@ export function createApp() {
   app.use("/api/v1", conversationsRouter);
   app.use("/api/v1", chatRouter);
   app.use("/api/v1", agentsRouter);
+  app.use("/api/v1", adminRouter);
 
   app.use(errorHandler);
   return app;
