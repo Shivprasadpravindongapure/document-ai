@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
-import { Router, type Request, type Response } from "express";
+import express, { Router, type Request, type Response } from "express";
+import { z } from "zod";
 import { pool, query } from "../../config/db.js";
 import {
   createPresignedDownloadUrl,
@@ -8,6 +9,7 @@ import {
   deleteStorageObject,
   headStorageObject,
   readStorageHeaderBytes,
+  uploadStorageObject,
 } from "../../config/storage.js";
 import { env } from "../../config/env.js";
 import { requireAuth } from "../../middleware/auth.js";
@@ -98,6 +100,114 @@ documentsRouter.post("/documents/upload-url", async (req: Request, res: Response
   }
 });
 
+const directUploadSchema = z.object({
+  workspaceId: z.string().uuid(),
+  filename: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().min(1).max(200),
+  contentBase64: z.string().min(1),
+});
+
+/**
+ * POST /documents/upload-direct
+ * Fast-path for files <= 10 MB: validates in memory, indexes directly in AI service,
+ * and persists to object storage in parallel (no S3/worker round-trip delay).
+ */
+documentsRouter.post(
+  "/documents/upload-direct",
+  express.json({ limit: "16mb" }),
+  async (req: Request, res: Response, next) => {
+    try {
+      const body = directUploadSchema.parse(req.body);
+      await assertWorkspaceAccess(body.workspaceId, req.user!.id, ["owner", "admin", "member"]);
+
+      const spec = getFormatSpec(body.filename);
+      if (!spec) {
+        throw new AppError(400, "UNSUPPORTED_FORMAT", `Unsupported format for "${body.filename}"`);
+      }
+
+      const buffer = Buffer.from(body.contentBase64, "base64");
+      if (buffer.byteLength <= 0 || buffer.byteLength > 10 * 1024 * 1024) {
+        throw new AppError(400, "INVALID_UPLOAD_SIZE", "Direct upload must be between 1 B and 10 MB");
+      }
+
+      if (!validateMagicBytes(buffer.subarray(0, 512), spec.signature)) {
+        throw new AppError(
+          400,
+          "INVALID_FILE_SIGNATURE",
+          `File "${body.filename}" failed signature verification`,
+        );
+      }
+
+      const ext = path.extname(body.filename).toLowerCase() || ".bin";
+      const safeName = path.basename(body.filename).replace(/[^a-zA-Z0-9._-]/g, "_");
+      const storageKey = `${body.workspaceId}/${crypto.randomUUID()}-${safeName}`;
+
+      const docRes = await query<{ id: string }>(
+        `INSERT INTO documents (
+          workspace_id, uploaded_by, filename, storage_key, mime_type, file_extension, file_size, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'processing')
+        RETURNING id`,
+        [
+          body.workspaceId,
+          req.user!.id,
+          body.filename,
+          storageKey,
+          body.mimeType || spec.mimeTypes[0],
+          ext,
+          buffer.byteLength,
+        ],
+      );
+      const documentId = docRes.rows[0].id;
+
+      const s3UploadPromise = uploadStorageObject(
+        storageKey,
+        buffer,
+        body.mimeType || spec.mimeTypes[0],
+      );
+
+      let indexedInstantly = false;
+      try {
+        const [aiRes] = await Promise.all([
+          fetch(`${env.AI_SERVICE_URL}/internal/index-file`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Service-Token": env.AI_SERVICE_TOKEN,
+            },
+            body: JSON.stringify({
+              documentId,
+              workspaceId: body.workspaceId,
+              filename: body.filename,
+              fileExtension: ext,
+              contentBase64: body.contentBase64,
+            }),
+          }),
+          s3UploadPromise,
+        ]);
+        indexedInstantly = aiRes.ok;
+      } catch {
+        await s3UploadPromise.catch(() => undefined);
+        indexedInstantly = false;
+      }
+
+      if (indexedInstantly) {
+        res.status(201).json({ documentId, status: "indexed" });
+        return;
+      }
+
+      await query(`UPDATE documents SET status = 'queued' WHERE id = $1`, [documentId]);
+      await query(
+        `INSERT INTO processing_jobs (document_id, status, progress_percent)
+         VALUES ($1, 'queued', 0)`,
+        [documentId],
+      );
+      res.status(201).json({ documentId, status: "queued" });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 /**
  * POST /documents/complete-upload
  * Verifies uploaded objects exist in storage, checks actual size <= 100MB and magic bytes,
@@ -125,18 +235,18 @@ documentsRouter.post("/documents/complete-upload", async (req: Request, res: Res
       throw new AppError(404, "DOCUMENT_NOT_FOUND", "One or more documents were not found in this workspace");
     }
 
-    const queued: Array<{ documentId: string; jobId: string; status: string }> = [];
-    const client = await pool.connect();
-
-    try {
-      await client.query("BEGIN");
-
-      for (const doc of docsRes.rows) {
-        if (doc.status !== "pending_upload") {
-          continue;
+    const pendingDocs = docsRes.rows.filter((d) => d.status === "pending_upload");
+    const verified = await Promise.all(
+      pendingDocs.map(async (doc) => {
+        const spec = getFormatSpec(doc.filename);
+        if (!spec) {
+          throw new AppError(400, "UNSUPPORTED_FORMAT", `Unsupported format for "${doc.filename}"`);
         }
 
-        const head = await headStorageObject(doc.storage_key);
+        const [head, headerBytes] = await Promise.all([
+          headStorageObject(doc.storage_key),
+          readStorageHeaderBytes(doc.storage_key, 512),
+        ]);
         if (head.contentLength <= 0 || head.contentLength > env.MAX_FILE_SIZE_BYTES) {
           throw new AppError(
             400,
@@ -145,15 +255,9 @@ documentsRouter.post("/documents/complete-upload", async (req: Request, res: Res
           );
         }
 
-        const spec = getFormatSpec(doc.filename);
-        if (!spec) {
-          throw new AppError(400, "UNSUPPORTED_FORMAT", `Unsupported format for "${doc.filename}"`);
-        }
-
-        const headerBytes = await readStorageHeaderBytes(doc.storage_key, 512);
         if (!validateMagicBytes(headerBytes, spec.signature)) {
           await deleteStorageObject(doc.storage_key).catch(() => undefined);
-          await client.query(
+          await query(
             `UPDATE documents SET status = 'failed', error_message = $1, updated_at = NOW() WHERE id = $2`,
             ["File signature does not match declared file extension", doc.id],
           );
@@ -164,11 +268,22 @@ documentsRouter.post("/documents/complete-upload", async (req: Request, res: Res
           );
         }
 
+        return { doc, contentLength: head.contentLength };
+      }),
+    );
+
+    const queued: Array<{ documentId: string; jobId: string; status: string }> = [];
+    const client = await pool.connect();
+
+    try {
+      await client.query("BEGIN");
+
+      for (const { doc, contentLength } of verified) {
         await client.query(
           `UPDATE documents
            SET status = 'queued', file_size = $1, updated_at = NOW()
            WHERE id = $2`,
-          [head.contentLength, doc.id],
+          [contentLength, doc.id],
         );
 
         const jobRes = await client.query<{ id: string }>(

@@ -3,10 +3,12 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 import fitz  # PyMuPDF
 import openpyxl
@@ -36,33 +38,83 @@ def _normalize_text(text: str) -> str:
     return text.strip()
 
 
+def _ocr_png_bytes(png_bytes: bytes) -> str:
+    try:
+        with Image.open(io.BytesIO(png_bytes)) as img:
+            return pytesseract.image_to_string(img)
+    except Exception:
+        return ""
+
+
+def iter_pdf_batches(
+    path: Path,
+    batch_size: int = 20,
+) -> Iterator[tuple[list[ExtractedPage], int, int]]:
+    """
+    Stream PDF pages in batches of `batch_size`, using smart OCR skipping
+    and parallel Tesseract OCR at 150 DPI for image-containing pages.
+    Yields (extracted_pages, pages_done, total_pages).
+    """
+    ocr_workers = min(4, max(2, (os.cpu_count() or 2)))
+    with fitz.open(str(path)) as doc:
+        total = len(doc)
+        if total == 0:
+            return
+
+        # Quick digital-vs-scanned check: if the PDF already has selectable text,
+        # skip expensive Tesseract OCR on diagram/chart-only pages.
+        sample_chars = sum(
+            len((doc[i].get_text("text") or "").strip())
+            for i in range(min(total, 15))
+        )
+        is_scanned_pdf = sample_chars < 300
+
+        for start in range(0, total, batch_size):
+            end = min(total, start + batch_size)
+            native_texts: dict[int, str] = {}
+            ocr_jobs: list[tuple[int, bytes]] = []
+
+            for idx in range(start, end):
+                page_num = idx + 1
+                page = doc[idx]
+                text = page.get_text("text") or ""
+                if is_scanned_pdf and len(text.strip()) < 30 and len(page.get_images()) > 0:
+                    try:
+                        pix = page.get_pixmap(dpi=150)
+                        ocr_jobs.append((page_num, pix.tobytes("png")))
+                        del pix
+                    except Exception:
+                        pass
+                native_texts[page_num] = text
+
+            if ocr_jobs:
+                with ThreadPoolExecutor(max_workers=ocr_workers) as pool_exec:
+                    ocr_results = list(
+                        pool_exec.map(lambda item: (item[0], _ocr_png_bytes(item[1])), ocr_jobs)
+                    )
+                for page_num, ocr_text in ocr_results:
+                    if len(ocr_text.strip()) > len(native_texts[page_num].strip()):
+                        native_texts[page_num] = ocr_text
+
+            batch_pages: list[ExtractedPage] = []
+            for idx in range(start, end):
+                page_num = idx + 1
+                cleaned = _normalize_text(native_texts[page_num])
+                if cleaned:
+                    batch_pages.append(ExtractedPage(page_number=page_num, text=cleaned))
+
+            yield batch_pages, end, total
+
+
 def _extract_pdf(
     path: Path,
     on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> list[ExtractedPage]:
     pages: list[ExtractedPage] = []
-    with fitz.open(str(path)) as doc:
-        total = len(doc)
-        for idx, page in enumerate(doc, start=1):
-            text = page.get_text("text") or ""
-            if len(text.strip()) < 30:
-                try:
-                    pix = page.get_pixmap(dpi=200)
-                    img = Image.open(io.BytesIO(pix.tobytes("png")))
-                    ocr_text = pytesseract.image_to_string(img)
-                    if len(ocr_text.strip()) > len(text.strip()):
-                        text = ocr_text
-                    del pix, img
-                except Exception:
-                    # Keep native text if Tesseract is unavailable or page is blank
-                    pass
-
-            cleaned = _normalize_text(text)
-            if cleaned:
-                pages.append(ExtractedPage(page_number=idx, text=cleaned))
-
-            if on_progress and (idx % 5 == 0 or idx == total):
-                on_progress(idx, total)
+    for batch_pages, done, total in iter_pdf_batches(path, batch_size=20):
+        pages.extend(batch_pages)
+        if on_progress:
+            on_progress(done, total)
     return pages
 
 

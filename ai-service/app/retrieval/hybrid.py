@@ -15,10 +15,10 @@ def list_workspace_documents(
         return []
 
     if document_ids is not None:
-        where_clause = "id = ANY(%s::uuid[]) AND status = 'indexed'"
+        where_clause = "id = ANY(%s::uuid[]) AND status IN ('indexed', 'processing')"
         params: list = [document_ids]
     else:
-        where_clause = "workspace_id = %s AND status = 'indexed'"
+        where_clause = "workspace_id = %s AND status IN ('indexed', 'processing')"
         params = [workspace_id]
 
     with pool.connection() as conn:
@@ -73,7 +73,7 @@ def search_hybrid(
                 FROM document_chunks dc
                 INNER JOIN documents d ON d.id = dc.document_id
                 WHERE {scope_filter}
-                  AND d.status = 'indexed'
+                  AND d.status IN ('indexed', 'processing')
                 ORDER BY dc.embedding <=> %s::vector
                 LIMIT 20
                 """,
@@ -90,7 +90,7 @@ def search_hybrid(
                 FROM document_chunks dc
                 INNER JOIN documents d ON d.id = dc.document_id
                 WHERE {scope_filter}
-                  AND d.status = 'indexed'
+                  AND d.status IN ('indexed', 'processing')
                   AND dc.content_tsv @@ websearch_to_tsquery('english', %s)
                 ORDER BY fts_score DESC
                 LIMIT 20

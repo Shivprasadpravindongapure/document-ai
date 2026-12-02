@@ -12,6 +12,104 @@ import type {
   WorkspaceMember,
 } from "../types/api";
 
+export interface UploadFileProgress {
+  documentId: string;
+  filename: string;
+  loaded: number;
+  total: number;
+  percent: number;
+  speedBps: number;
+  status: "uploading" | "verifying" | "done" | "error";
+  error?: string;
+}
+
+function putFileWithProgress(
+  url: string,
+  file: File,
+  mimeType: string,
+  onProgress: (loaded: number, total: number, speedBps: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const startedAt = performance.now();
+    xhr.open("PUT", url, true);
+    xhr.setRequestHeader("Content-Type", mimeType);
+
+    xhr.upload.onprogress = (evt) => {
+      const total = evt.lengthComputable && evt.total > 0 ? evt.total : file.size;
+      const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+      const speedBps = evt.loaded / elapsedSec;
+      onProgress(evt.loaded, total, speedBps);
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+        onProgress(file.size, file.size, file.size / elapsedSec);
+        resolve();
+      } else {
+        reject(new Error(`Storage upload failed (${xhr.status})`));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error("Network error while uploading to storage"));
+    xhr.send(file);
+  });
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(`Failed reading ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function postJsonWithProgress<T>(
+  url: string,
+  payload: unknown,
+  token: string | null,
+  rawSize: number,
+  onProgress: (loaded: number, total: number, speedBps: number) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const startedAt = performance.now();
+    xhr.open("POST", url, true);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+
+    xhr.upload.onprogress = (evt) => {
+      const total = evt.lengthComputable && evt.total > 0 ? evt.total : rawSize;
+      const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
+      onProgress(Math.min(rawSize, evt.loaded), rawSize, evt.loaded / elapsedSec);
+    };
+
+    xhr.onload = () => {
+      try {
+        const json = JSON.parse(xhr.responseText || "{}");
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(json as T);
+        } else {
+          reject(new Error(json?.error?.message || `Upload failed (${xhr.status})`));
+        }
+      } catch {
+        reject(new Error(`Upload failed (${xhr.status})`));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error("Network error during upload"));
+    xhr.send(JSON.stringify(payload));
+  });
+}
+
+const DIRECT_FAST_PATH_BYTES = 10 * 1024 * 1024;
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000/api/v1";
 
 let authToken: string | null = localStorage.getItem("documind_token");
@@ -122,47 +220,171 @@ export const api = {
     );
   },
 
-  async uploadBatch(workspaceId: string, files: File[]): Promise<string[]> {
-    const meta = files.map((f) => ({
-      filename: f.name,
-      mimeType: f.type || "application/octet-stream",
-      fileSize: f.size,
-    }));
+  async uploadBatch(
+    workspaceId: string,
+    files: File[],
+    onProgress?: (progress: UploadFileProgress) => void,
+  ): Promise<string[]> {
+    const fastFiles = files.filter((f) => f.size <= DIRECT_FAST_PATH_BYTES);
+    const largeFiles = files.filter((f) => f.size > DIRECT_FAST_PATH_BYTES);
 
-    const { uploads } = await apiFetch<{
-      uploads: Array<{
-        documentId: string;
-        filename: string;
-        uploadUrl: string;
-        mimeType: string;
-      }>;
-    }>("/documents/upload-url", {
-      method: "POST",
-      body: JSON.stringify({ workspaceId, files: meta }),
-    });
-
-    await Promise.all(
-      uploads.map(async (u, idx) => {
-        const putRes = await fetch(u.uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": u.mimeType },
-          body: files[idx],
+    const fastPromise = Promise.all(
+      fastFiles.map(async (file) => {
+        const tempId = `fast-${file.name}-${file.size}-${Math.random().toString(36).slice(2, 7)}`;
+        onProgress?.({
+          documentId: tempId,
+          filename: file.name,
+          loaded: 0,
+          total: file.size,
+          percent: 5,
+          speedBps: 0,
+          status: "uploading",
         });
-        if (!putRes.ok) {
-          throw new Error(`Failed uploading ${u.filename} to storage`);
+        try {
+          const contentBase64 = await fileToBase64(file);
+          const res = await postJsonWithProgress<{ documentId: string; status: string }>(
+            `${API_BASE}/documents/upload-direct`,
+            {
+              workspaceId,
+              filename: file.name,
+              mimeType: file.type || "application/octet-stream",
+              contentBase64,
+            },
+            authToken,
+            file.size,
+            (loaded, total, speedBps) => {
+              onProgress?.({
+                documentId: tempId,
+                filename: file.name,
+                loaded,
+                total,
+                percent: Math.min(95, Math.round((loaded / Math.max(1, total)) * 95)),
+                speedBps,
+                status: loaded >= total ? "verifying" : "uploading",
+              });
+            },
+          );
+          onProgress?.({
+            documentId: tempId,
+            filename: file.name,
+            loaded: file.size,
+            total: file.size,
+            percent: 100,
+            speedBps: 0,
+            status: "done",
+          });
+          return res.documentId;
+        } catch (err) {
+          onProgress?.({
+            documentId: tempId,
+            filename: file.name,
+            loaded: 0,
+            total: file.size,
+            percent: 0,
+            speedBps: 0,
+            status: "error",
+            error: err instanceof Error ? err.message : `Failed uploading ${file.name}`,
+          });
+          throw err;
         }
       }),
     );
 
-    const documentIds = uploads.map((u) => u.documentId);
-    await apiFetch("/documents/complete-upload", {
-      method: "POST",
-      body: JSON.stringify({
-        workspaceId,
-        documentIds,
-      }),
-    });
-    return documentIds;
+    const largePromise = (async () => {
+      if (largeFiles.length === 0) return [] as string[];
+      const meta = largeFiles.map((f) => ({
+        filename: f.name,
+        mimeType: f.type || "application/octet-stream",
+        fileSize: f.size,
+      }));
+
+      const { uploads } = await apiFetch<{
+        uploads: Array<{
+          documentId: string;
+          filename: string;
+          uploadUrl: string;
+          mimeType: string;
+        }>;
+      }>("/documents/upload-url", {
+        method: "POST",
+        body: JSON.stringify({ workspaceId, files: meta }),
+      });
+
+      await Promise.all(
+        uploads.map(async (u, idx) => {
+          const file = largeFiles[idx];
+          onProgress?.({
+            documentId: u.documentId,
+            filename: u.filename,
+            loaded: 0,
+            total: file.size,
+            percent: 0,
+            speedBps: 0,
+            status: "uploading",
+          });
+
+          try {
+            await putFileWithProgress(u.uploadUrl, file, u.mimeType, (loaded, total, speedBps) => {
+              onProgress?.({
+                documentId: u.documentId,
+                filename: u.filename,
+                loaded,
+                total,
+                percent: Math.min(99, Math.round((loaded / Math.max(1, total)) * 100)),
+                speedBps,
+                status: "uploading",
+              });
+            });
+
+            onProgress?.({
+              documentId: u.documentId,
+              filename: u.filename,
+              loaded: file.size,
+              total: file.size,
+              percent: 100,
+              speedBps: 0,
+              status: "verifying",
+            });
+
+            await apiFetch("/documents/complete-upload", {
+              method: "POST",
+              body: JSON.stringify({
+                workspaceId,
+                documentIds: [u.documentId],
+              }),
+            });
+
+            onProgress?.({
+              documentId: u.documentId,
+              filename: u.filename,
+              loaded: file.size,
+              total: file.size,
+              percent: 100,
+              speedBps: 0,
+              status: "done",
+            });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : `Failed uploading ${u.filename}`;
+            onProgress?.({
+              documentId: u.documentId,
+              filename: u.filename,
+              loaded: 0,
+              total: file.size,
+              percent: 0,
+              speedBps: 0,
+              status: "error",
+              error: msg,
+            });
+            throw err;
+          }
+        }),
+      );
+
+      return uploads.map((u) => u.documentId);
+    })();
+
+    const [fastIds, largeIds] = await Promise.all([fastPromise, largePromise]);
+    return [...fastIds, ...largeIds];
   },
 
   retryDocument(documentId: string) {
